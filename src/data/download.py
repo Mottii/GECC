@@ -1,4 +1,5 @@
 import argparse
+import sys
 import tarfile
 from pathlib import Path
 
@@ -37,8 +38,21 @@ def download_file(url: str = DATA_URL, output_dir: Path = RAW_DIR) -> Path:
 def extract_archive(archive_path: Path, output_dir: Path = RAW_DIR) -> None:
     if not tarfile.is_tarfile(archive_path):
         raise ValueError(f"Unsupported archive format: {archive_path}")
+    dest = output_dir.resolve()
+    dest.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive_path, "r:gz") as archive:
-        archive.extractall(output_dir)
+        for member in archive.getmembers():
+            if member.issym() or member.islnk():
+                raise ValueError(f"Unsafe link in archive: {member.name}")
+            if Path(member.name).is_absolute():
+                raise ValueError(f"Unsafe absolute path in archive: {member.name}")
+            target_path = (dest / member.name).resolve()
+            if not target_path.is_relative_to(dest):
+                raise ValueError(f"Unsafe path traversal in archive: {member.name}")
+        if sys.version_info >= (3, 12):
+            archive.extractall(dest, filter="data")
+        else:
+            archive.extractall(dest)
 
 
 def ensure_raw_data(url: str = DATA_URL, output_dir: Path = RAW_DIR, force: bool = False) -> None:

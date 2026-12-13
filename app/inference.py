@@ -50,7 +50,7 @@ class CancerInferenceEngine:
         autoencoder_path: Path = AUTOENCODER_PATH,
         ood_threshold_path: Path = OOD_THRESHOLD_PATH,
         temperature_path: Path = TEMPERATURE_PATH,
-        temperature: float = DEFAULT_TEMPERATURE,
+        temperature: float | None = None,
         device: torch.device | None = None,
     ):
         self.model_path = Path(model_path)
@@ -119,7 +119,7 @@ class CancerInferenceEngine:
                 dropout_rate=DROPOUT_RATE,
                 temperature=self.temperature,
             )
-            state = torch.load(self.model_path, map_location=self.device)
+            state = torch.load(self.model_path, map_location=self.device, weights_only=True)
             self.model.load_state_dict(state)
             self.model.set_temperature(self.temperature)
             self.model.to(self.device)
@@ -129,7 +129,7 @@ class CancerInferenceEngine:
             if self.autoencoder_path.exists():
                 try:
                     self.autoencoder = GeneExpressionAutoencoder(input_dim=len(self.feature_names))
-                    ae_state = torch.load(self.autoencoder_path, map_location=self.device)
+                    ae_state = torch.load(self.autoencoder_path, map_location=self.device, weights_only=True)
                     self.autoencoder.load_state_dict(ae_state)
                     self.autoencoder.to(self.device)
                     self.autoencoder.eval()
@@ -162,6 +162,8 @@ class CancerInferenceEngine:
         self.model_loaded = False
         self.load_error = None
         self.manifest = None
+        if not self._explicit_temperature:
+            self.temperature = float(DEFAULT_TEMPERATURE)
         self._load_artifacts()
 
     def readiness_message(self) -> str:

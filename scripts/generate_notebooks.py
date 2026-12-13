@@ -367,7 +367,7 @@ for name, model in baselines.items():
 # Deep Neural Network evaluation
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 dnn = CancerClassifierDNN(input_dim=X_train.shape[1], num_classes=len(classes))
-dnn.load_state_dict(torch.load(ROOT / "models" / "saved" / "deep_net_best.pth", map_location=device))
+dnn.load_state_dict(torch.load(ROOT / "models" / "saved" / "deep_net_best.pth", map_location=device, weights_only=True))
 dnn.to(device)
 dnn.eval()
 
@@ -450,7 +450,7 @@ Verify that non-biological zero vectors and uniform noise produce elevated recon
     ),
     code_cell(
         """ae = GeneExpressionAutoencoder(input_dim=2000)
-ae.load_state_dict(torch.load(ROOT / "models" / "saved" / "autoencoder.pth", map_location=device))
+ae.load_state_dict(torch.load(ROOT / "models" / "saved" / "autoencoder.pth", map_location=device, weights_only=True))
 ae.to(device)
 ae.eval()
 
