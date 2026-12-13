@@ -38,43 +38,61 @@ def select_fold_features(
     top_k: int = TOP_K_FEATURES,
 ) -> tuple[np.ndarray, ...]:
     if isinstance(X_tr, pd.DataFrame):
-        medians = X_tr.median(numeric_only=True)
-        X_tr_clean = X_tr.fillna(medians).fillna(0.0)
-        selector = VarianceThreshold()
-        selector.fit(X_tr_clean)
-        train_filtered = X_tr_clean.loc[:, selector.get_support()]
-        k = min(top_k, train_filtered.shape[1])
-        top_genes = train_filtered.var(axis=0).nlargest(k).index.tolist()
-        transformed_others = [
-            df.fillna(medians).fillna(0.0)[top_genes].to_numpy(dtype=np.float32)
-            for df in others
-        ]
-        return (train_filtered[top_genes].to_numpy(dtype=np.float32), *transformed_others)
+        needs_impute = bool(X_tr.isna().to_numpy().any()) or any(
+            isinstance(df, pd.DataFrame) and bool(df.isna().to_numpy().any()) for df in others
+        )
+        if needs_impute:
+            medians = X_tr.median(numeric_only=True)
+            X_tr_clean = X_tr.fillna(medians).fillna(0.0)
+        else:
+            medians = None
+            X_tr_clean = X_tr
+
+        arr_tr = X_tr_clean.to_numpy(dtype=np.float32)
+        variances = arr_tr.var(axis=0, ddof=1)
+        nonzero_idx = np.flatnonzero(variances > 0.0)
+        k = min(top_k, len(nonzero_idx))
+        top_rel = np.argsort(variances[nonzero_idx])[::-1][:k]
+        selected_idx = nonzero_idx[top_rel]
+        top_genes = X_tr_clean.columns[selected_idx].tolist()
+
+        transformed_others = []
+        for df in others:
+            sub = df[top_genes]
+            if medians is not None and bool(sub.isna().to_numpy().any()):
+                sub = sub.fillna(medians[top_genes]).fillna(0.0)
+            transformed_others.append(sub.to_numpy(dtype=np.float32))
+        return (arr_tr[:, selected_idx], *transformed_others)
     return (np.asarray(X_tr, dtype=np.float32), *(np.asarray(o, dtype=np.float32) for o in others))
 
 
 def run_baseline_cv(X: pd.DataFrame | np.ndarray, y: np.ndarray, folds: int, seed: int) -> dict[str, dict]:
     skf = StratifiedKFold(n_splits=folds, shuffle=True, random_state=seed)
+    fold_splits = []
+    for train_idx, test_idx in skf.split(X, y):
+        X_tr, X_te = select_fold_features(
+            X.iloc[train_idx] if isinstance(X, pd.DataFrame) else X[train_idx],
+            X.iloc[test_idx] if isinstance(X, pd.DataFrame) else X[test_idx],
+        )
+        fold_splits.append((X_tr, X_te, y[train_idx], y[test_idx]))
+
     results: dict[str, dict] = {}
     for name, model in make_baselines(random_state=seed).items():
         accs: list[float] = []
         f1s: list[float] = []
-        for train_idx, test_idx in skf.split(X, y):
-            X_tr, X_te = select_fold_features(
-                X.iloc[train_idx] if isinstance(X, pd.DataFrame) else X[train_idx],
-                X.iloc[test_idx] if isinstance(X, pd.DataFrame) else X[test_idx],
-            )
+        for X_tr, X_te, y_tr_fold, y_te_fold in fold_splits:
             pipeline = Pipeline([("scaler", StandardScaler()), ("model", clone(model))])
-            pipeline.fit(X_tr, y[train_idx])
+            pipeline.fit(X_tr, y_tr_fold)
             preds = pipeline.predict(X_te)
-            accs.append(float(accuracy_score(y[test_idx], preds)))
-            f1s.append(float(f1_score(y[test_idx], preds, average="macro")))
+            accs.append(float(accuracy_score(y_te_fold, preds)))
+            f1s.append(float(f1_score(y_te_fold, preds, average="macro")))
         results[name] = {
             "accuracy": aggregate(accs),
             "f1_macro": aggregate(f1s),
             "fold_accuracies": accs,
             "fold_f1_macro": f1s,
         }
+        print(f"[Baseline CV] {name}: acc={results[name]['accuracy']['mean']:.4f}, f1={results[name]['f1_macro']['mean']:.4f}", flush=True)
     return results
 
 
