@@ -18,6 +18,8 @@ from app.ai.providers import (
     BaseAIProvider,
     OfflineBioAgentProvider,
     ProviderRegistry,
+    UnsafeEndpointError,
+    redact_secrets,
     registry as default_registry,
 )
 from app.schemas import AttachedFile, ChatRequest, ChatResponse, ProviderConfig
@@ -222,11 +224,13 @@ class ClinicalInterpretationAgent:
                 file_summaries=file_summaries_dicts,
             )
             return provider, reply
+        except UnsafeEndpointError:
+            raise
         except Exception as exc:
             logger.warning(
                 "Provider '%s' failed (%s). Gracefully falling back to OfflineBioAgentProvider.",
                 provider.display_name,
-                exc,
+                redact_secrets(str(exc)),
             )
             fallback_provider = OfflineBioAgentProvider()
             fallback_reply = fallback_provider.generate_response(
@@ -235,7 +239,7 @@ class ClinicalInterpretationAgent:
                 prediction=dossier.prediction,
                 file_summaries=file_summaries_dicts,
             )
-            notice = f"> ⚠️ *Notice: {provider.display_name} encountered an error ({exc}). Falling back to Offline Bio-Agent.* \n\n"
+            notice = f"> ⚠️ *Notice: {provider.display_name} encountered an error. Falling back to Offline Bio-Agent.* \n\n"
             return fallback_provider, notice + fallback_reply
 
     def _construct_system_prompt(self, dossier: GenomicCaseDossier) -> str:
@@ -296,7 +300,11 @@ class ClinicalInterpretationAgent:
         reply_text: str,
         provider: BaseAIProvider,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        file_summaries = [f.to_dict() for f in dossier.attached_files]
+        file_summaries = []
+        for f in dossier.attached_files:
+            summary_dict = f.to_dict()
+            summary_dict.pop("extracted_vector", None)
+            file_summaries.append(summary_dict)
 
         cohort = dossier.predicted_class
         cohort_info = OfflineBioAgentProvider.COHORT_KNOWLEDGE.get(cohort, {})
