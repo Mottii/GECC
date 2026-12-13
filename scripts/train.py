@@ -159,14 +159,10 @@ def main() -> None:
         },
     }
 
-    with (ARTIFACTS_DIR / "demo_profiles.json").open("w", encoding="utf-8") as handle:
+    demo_path = ARTIFACTS_DIR / "demo_profiles.json"
+    with demo_path.open("w", encoding="utf-8") as handle:
         json.dump(demo_profiles, handle, indent=2)
-
-    # Also save to frontend directory for immediate web serving
-    frontend_demo = ROOT / "app" / "frontend" / "demo_profiles.json"
-    with frontend_demo.open("w", encoding="utf-8") as handle:
-        json.dump(demo_profiles, handle, indent=2)
-    print(f"Saved curated test-split demo profiles to {frontend_demo}")
+    print(f"Saved curated test-split demo profiles to {demo_path}")
 
     epochs_configured = args.epochs if args.epochs is not None else EPOCHS
     batch_size_configured = args.batch_size if args.batch_size is not None else BATCH_SIZE
