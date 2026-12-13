@@ -318,19 +318,14 @@ async function fetchDemoProfiles() {
   if (demoProfilesCache) return demoProfilesCache;
   try {
     const res = await fetch("/demo_profiles");
-    if (res.ok) {
-      demoProfilesCache = await res.json();
-      return demoProfilesCache;
+    if (!res.ok) {
+      console.error(`Failed to load demo profiles from /demo_profiles (HTTP ${res.status})`);
+      return null;
     }
-  } catch (err) {
-    console.warn("Could not fetch /demo_profiles, trying static file", err);
-  }
-  try {
-    const res = await fetch("/frontend/demo_profiles.json");
     demoProfilesCache = await res.json();
     return demoProfilesCache;
-  } catch (e) {
-    console.error("Failed to load demo profiles", e);
+  } catch (err) {
+    console.error("Failed to load demo profiles from /demo_profiles", err);
     return null;
   }
 }

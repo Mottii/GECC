@@ -35,4 +35,4 @@ python scripts/train.py --plots
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-All artifacts will be regenerated in `models/artifacts/`, `models/saved/`, `app/frontend/demo_profiles.json`, and `data/processed/reports/` with identical deterministic structure (`seed=42`).
+All artifacts will be regenerated in `models/artifacts/`, `models/saved/`, and `data/processed/reports/` with identical deterministic structure (`seed=42`). `GET /demo_profiles` serves curated test-split profiles directly from `models/artifacts/demo_profiles.json`.

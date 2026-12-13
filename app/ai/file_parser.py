@@ -304,12 +304,13 @@ def _parse_tabular_expression(
         "lowest_expressed": lowest_expressed,
     }
 
+    top_summary = ", ".join(f"{g['gene']} ({g['value']})" for g in top_expressed[:3])
     summary_text = (
         f"Tabular Expression Profile ({count:,} features analyzed). "
         f"Mean: {mean_val:.2f}, Std: {std_val:.2f}, Range: [{min_val:.2f}, {max_val:.2f}], "
         f"Zero Fraction: {zero_pct:.1f}%. "
         f"Matched {len(matched_genes)}/{len(feature_names or [])} model features. "
-        f"Highest: {', '.join([f'{g['gene']} ({g['value']})' for g in top_expressed[:3]])}."
+        f"Highest: {top_summary}."
     )
 
     return FileParseResult(

@@ -67,11 +67,12 @@ DetectAI supports 5 out-of-the-box provider implementations:
 | `anthropic` | `AnthropicProvider` | `claude-3-5-sonnet-20241022` | `ANTHROPIC_API_KEY` | Anthropic Messages API with strict role alternation and system prompts. |
 | `openai_compatible` | `OpenAICompatibleProvider` | `llama3.2` | `OPENAI_COMPATIBLE_API_KEY` | Standard `/v1/chat/completions` protocol for Ollama, Groq, vLLM, LMStudio. |
 
-### Provider Resolution Priority:
-1. **Per-Request Configuration:** Sent via `provider_config` in `POST /chat` (configured via UI ⚙️ AI Settings modal). When set to `auto` (the default), resolution automatically cascades to server environment variables and active defaults.
-2. **Environment Variable `AI_PROVIDER`:** `offline`, `gemini`, `openai`, `anthropic`, or `openai_compatible`.
-3. **Automatic Key Detection:** If `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` is present in the server environment.
-4. **Graceful Fallback:** If an external provider lacks an API key or encounters network/rate-limit errors, the system automatically falls back to `OfflineBioAgentProvider` with an alert disclaimer.
+### Provider Resolution Priority & Security Guards:
+1. **Per-Request Configuration:** Sent via `provider_config` in `POST /chat` (configured via UI ⚙️ AI Settings modal). When set to `auto` (the default), resolution automatically cascades to server environment variables and active defaults. API keys entered in the UI are stored strictly in tab-scoped `sessionStorage` (`detectai_ai_api_key`), never persisted to `localStorage`.
+2. **SSRF & Credential Isolation (`UnsafeEndpointError`):** Custom `base_url` values are permitted only on `openai_compatible` and validated against loopback, private, link-local, multicast, reserved, and unspecified IPs as well as non-HTTP(S) schemes and embedded credentials (unless explicitly allowlisted via `ALLOWED_AI_HOSTS`). Custom `openai_compatible` endpoints do not inherit server env API keys (`allow_env_key=False`), and unsafe endpoints return HTTP `400` rather than falling back silently.
+3. **Environment Variable `AI_PROVIDER`:** `offline`, `gemini`, `openai`, `anthropic`, or `openai_compatible`.
+4. **Automatic Key Detection:** If `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` is present in the server environment (`OPENAI_COMPATIBLE_API_KEY` is checked for `openai_compatible` without falling back to `OPENAI_API_KEY`).
+5. **Graceful Fallback:** If a permitted external provider lacks an API key or encounters network/rate-limit errors, the system automatically falls back to `OfflineBioAgentProvider` with a sanitized notice (raw exceptions and secrets are redacted from logs and hidden from clients).
 
 ---
 
@@ -239,7 +240,9 @@ Accepts `multipart/form-data` with `file` field OR `application/json` with `{ "f
 ```
 
 ### `POST /chat`
-Submits query, conversation history, prediction context, attached files, and provider settings.
+Submits query, conversation history, prediction context, attached files, and provider settings. Returns HTTP `400` if `provider_config.base_url` violates SSRF/endpoint policy (`UnsafeEndpointError`).
+
+> **Note on Attribution Keys:** `top_features` / `top_drivers` correspond to **Supporting Features (+ Input × Gradient)** pushing toward the predicted class, while `suppressed_features` / `suppressed_biomarkers` are backward-compatible JSON keys representing **Opposing Features (− Input × Gradient)** pushing away from the predicted class (opposing attribution ≠ down-regulated tumor suppressor).
 
 **Request:**
 ```json
@@ -292,9 +295,12 @@ Submits query, conversation history, prediction context, attached files, and pro
 | Variable | Description |
 | :--- | :--- |
 | `AI_PROVIDER` | Override default provider (`offline`, `gemini`, `openai`, `anthropic`, `openai_compatible`). |
-| `GEMINI_API_KEY` | API Key for Google Generative AI (Gemini 1.5 Flash / 2.0 Flash). |
+| `GEMINI_API_KEY` | API Key for Google Generative AI (`x-goog-api-key` header auth). |
 | `OPENAI_API_KEY` | API Key for OpenAI models. |
 | `OPENAI_BASE_URL` | Base URL for OpenAI API (default: `https://api.openai.com/v1`). |
 | `ANTHROPIC_API_KEY` | API Key for Anthropic Claude. |
 | `OPENAI_COMPATIBLE_BASE_URL` | Base URL for Ollama, Groq, vLLM (default: `http://localhost:11434/v1`). |
-| `OPENAI_COMPATIBLE_API_KEY` | Optional key for commercial OpenAI-compatible proxies. |
+| `OPENAI_COMPATIBLE_API_KEY` | Optional key for `openai_compatible` providers. |
+| `ALLOWED_AI_HOSTS` | Comma-separated host allowlist for `openai_compatible` custom endpoints when targeting non-public hosts. |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated allowed CORS origins (default: `http://127.0.0.1:8000,http://localhost:8000`). |
+| `RELOAD_API_TOKEN` | Optional shared secret required in `X-Reload-Token` header for `POST /reload` (loopback-only when unset). |

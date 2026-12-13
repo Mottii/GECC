@@ -8,6 +8,8 @@ Full-stack ML application for classifying five TCGA pan-cancer cohorts (`BRCA`, 
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+# Optional: for notebook execution and Capstone Office deliverable exports (.docx/.xlsx/.pptx)
+pip install -r requirements-dev.txt
 export PYTHONPATH=.
 ```
 
@@ -71,7 +73,7 @@ Open:
 - Frontend: `http://127.0.0.1:8000/frontend/index.html`
 
 Key endpoints:
-- `GET /health`, `GET /metadata`, `GET /classes`, `GET /features`, `GET /pca_reference`, `GET /demo_profiles`
+- `GET /health`, `GET /metadata`, `GET /classes`, `GET /features`, `GET /pca_reference`, `GET /demo_profiles` (single source of truth served from `models/artifacts/demo_profiles.json`)
 - `POST /predict` — accepts 2,000 selected features, 20,531 raw features, or a feature dictionary; returns calibrated class probabilities, supporting (`+`) and opposing (`-`) Input × Gradient attributions, 2D PCA coordinates, and autoencoder OOD score
 - `GET /ai/providers`, `POST /chat/upload`, `POST /chat` — pluggable AI clinical assistant (offline bio-agent, Gemini, OpenAI, Anthropic, or OpenAI-compatible endpoints with SSRF and credential-isolation guards; see [AI_AGENT_PIPELINE.md](AI_AGENT_PIPELINE.md))
 - `POST /reload` — reloads artifacts from disk (protected by `RELOAD_API_TOKEN` header `X-Reload-Token`, or loopback-only when unset)
@@ -83,6 +85,23 @@ python scripts/predict.py --csv path/to/sample.csv
 ```
 
 The CSV should contain one sample row with the selected feature count produced by preprocessing.
+
+## Notebooks
+
+Pre-executed research notebooks with embedded charts and metrics live in [notebooks/](notebooks/) (see [notebooks/README.md](notebooks/README.md)):
+
+```bash
+python scripts/generate_notebooks.py
+MPLCONFIGDIR=/tmp/matplotlib jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=180 notebooks/*.ipynb
+```
+
+## Capstone Deliverables
+
+Generate the formatted Word, Excel, and PowerPoint Capstone submission files (`Action Plan.docx`, `Work Breakdown Structure.xlsx`, `Final Report.docx`, `DetectAI_Presentation.pptx`) into `deliverables/` (requires `requirements-dev.txt`):
+
+```bash
+python scripts/export_deliverables.py
+```
 
 ## Test
 
@@ -96,4 +115,4 @@ pytest -v
 docker compose up --build
 ```
 
-The `data/` and `models/` folders are mounted so downloaded data and trained artifacts persist outside the container.
+The container runs as a non-root user with a `/health` healthcheck and excludes raw data/dev files via `.dockerignore`. The `data/` and `models/` folders are mounted so downloaded data and trained artifacts persist outside the container.

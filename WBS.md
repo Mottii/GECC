@@ -18,10 +18,12 @@
 - [x] Hyperparameter tuning (random search)
 - [x] Evaluate final model (classification report, confusion matrix, ROC curves)
 
-## Week 4: API, Frontend & Documentation
-- [x] Build FastAPI REST API (predict, health, metadata endpoints)
-- [x] Build interactive frontend (PCA scatter, chat assistant, file upload)
-- [x] Write tests (API, inference, model, preprocessing)
-- [x] Dockerize application
-- [x] Write documentation and create archive
+## Week 4: API, Frontend, Hardening & Deliverables
+- [x] Build FastAPI REST API (`predict`, `health`, `metadata`, `reload`, `demo_profiles`, AI endpoints)
+- [x] Build interactive frontend (PCA scatter, attribution charts, AI chat assistant, file upload)
+- [x] Security hardening (SSRF/credential isolation, DOM XSS remediation, `sessionStorage` keys, CORS & headers)
+- [x] ML rigor fixes (leak-free CV/tuning/imputation, unconstrained $\log(T)$ calibration, single-pass attributions)
+- [x] Write and pass automated test suite (API, inference, ML pipeline, security, edge cases)
+- [x] Harden Docker configuration (`.dockerignore`, non-root user, CPU PyTorch wheels, `/health` check) and GitHub Actions CI
+- [x] Execute Jupyter notebooks with embedded outputs and export Capstone deliverables (`deliverables/`)
 - [ ] Submit deliverables
