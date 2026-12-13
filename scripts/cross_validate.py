@@ -112,7 +112,7 @@ def run_dnn_cv(
         trainer.train(X_tr, y_tr, X_val, y_val, epochs=epochs, batch_size=batch_size)
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model.load_state_dict(torch.load(fold_model_dir / "deep_net_best.pth", map_location=device))
+        model.load_state_dict(torch.load(fold_model_dir / "deep_net_best.pth", map_location=device, weights_only=True))
         model.to(device)
         model.eval()
         with torch.no_grad():

@@ -54,7 +54,7 @@ def main() -> None:
 
     print("Final evaluation on test set...")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model.load_state_dict(torch.load(MODELS_DIR / "deep_net_best.pth", map_location=device))
+    model.load_state_dict(torch.load(MODELS_DIR / "deep_net_best.pth", map_location=device, weights_only=True))
     model.to(device)
     output_dir = PROCESSED_DIR / "reports" if args.plots else None
     from src.training.evaluate import full_evaluation

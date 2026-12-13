@@ -8,13 +8,89 @@ Uses direct HTTP requests via `requests` or `httpx` for zero-dependency portabil
 from __future__ import annotations
 
 import abc
+import ipaddress
 import logging
 import os
+import re
+import socket
+import urllib.parse
 from typing import Any
 
 import requests
 
 logger = logging.getLogger(__name__)
+
+
+class UnsafeEndpointError(ValueError):
+    """Raised when an outbound AI endpoint fails SSRF or policy validation."""
+
+
+def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+def validate_outbound_url(url: str, *, trusted_urls: set[str] | None = None) -> str:
+    """Validate an outbound AI provider URL against SSRF and unsafe IP ranges."""
+    normalized = (url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(normalized)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise UnsafeEndpointError(f"Unsupported URL scheme '{parsed.scheme}'. Only HTTP/HTTPS are allowed.")
+    if not parsed.hostname:
+        raise UnsafeEndpointError("Endpoint URL must include a valid hostname.")
+    if parsed.username is not None or parsed.password is not None:
+        raise UnsafeEndpointError("Endpoint URL must not include embedded credentials.")
+
+    trusted = {u.strip().rstrip("/") for u in (trusted_urls or set()) if u and u.strip()}
+    if normalized in trusted:
+        return normalized
+
+    allowed_hosts = {
+        h.strip().lower()
+        for h in os.environ.get("ALLOWED_AI_HOSTS", "").split(",")
+        if h.strip()
+    }
+    if parsed.hostname.lower() in allowed_hosts:
+        return normalized
+
+    try:
+        ip_obj = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        port = parsed.port or (443 if scheme == "https" else 80)
+        try:
+            addr_info = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise UnsafeEndpointError(f"Could not resolve endpoint host '{parsed.hostname}'.") from exc
+        if not addr_info:
+            raise UnsafeEndpointError(f"Could not resolve endpoint host '{parsed.hostname}'.")
+        for info in addr_info:
+            ip_str = info[4][0].split("%")[0]
+            resolved_ip = ipaddress.ip_address(ip_str)
+            if _is_blocked_ip(resolved_ip):
+                raise UnsafeEndpointError(
+                    f"Endpoint host '{parsed.hostname}' resolves to a restricted IP address."
+                )
+        return normalized
+
+    if _is_blocked_ip(ip_obj):
+        raise UnsafeEndpointError(f"Endpoint IP '{parsed.hostname}' is restricted.")
+    return normalized
+
+
+def redact_secrets(text: str) -> str:
+    """Redact API keys and bearer tokens from log strings."""
+    cleaned = re.sub(r"([?&]key=)[^&\s\"']+", r"\1[REDACTED]", text)
+    cleaned = re.sub(r"(?i)(Bearer\s+)[^\s\"']+", r"\1[REDACTED]", cleaned)
+    cleaned = re.sub(r"(?i)(x-(?:goog-)?api-key\s*[:=]\s*)[^\s\"']+", r"\1[REDACTED]", cleaned)
+    cleaned = re.sub(r"\b(?:sk-[A-Za-z0-9_-]{4,}|AIza[A-Za-z0-9_-]{4,})\b", "[REDACTED]", cleaned)
+    return cleaned
 
 
 class BaseAIProvider(abc.ABC):
@@ -31,8 +107,9 @@ class BaseAIProvider(abc.ABC):
         model_name: str | None = None,
         base_url: str | None = None,
         timeout: float = 20.0,
+        allow_env_key: bool = True,
     ) -> None:
-        self.api_key = (api_key or "").strip() or self._detect_env_key()
+        self.api_key = (api_key or "").strip() or (self._detect_env_key() if allow_env_key else "")
         self.model_name = (model_name or "").strip() or self.default_model
         self.base_url = (base_url or "").strip() or self._default_base_url()
         self.timeout = timeout
@@ -112,7 +189,7 @@ class GeminiProvider(BaseAIProvider):
 
         temperature = kwargs.get("temperature", 0.2)
         model_path = self.model_name if self.model_name.startswith("models/") else f"models/{self.model_name}"
-        endpoint = f"{self.base_url}/{model_path}:generateContent?key={self.api_key}"
+        endpoint = f"{self.base_url}/{model_path}:generateContent"
 
         contents: list[dict[str, Any]] = []
         for msg in messages:
@@ -141,8 +218,17 @@ class GeminiProvider(BaseAIProvider):
                 "parts": [{"text": system_prompt}],
             }
 
-        headers = {"Content-Type": "application/json"}
-        response = requests.post(endpoint, headers=headers, json=body, timeout=self.timeout)
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self.api_key,
+        }
+        response = requests.post(
+            endpoint,
+            headers=headers,
+            json=body,
+            timeout=self.timeout,
+            allow_redirects=False,
+        )
         response.raise_for_status()
         data = response.json()
 
@@ -216,7 +302,13 @@ class OpenAIProvider(BaseAIProvider):
         if "max_tokens" in kwargs:
             body["max_tokens"] = kwargs["max_tokens"]
 
-        response = requests.post(endpoint, headers=headers, json=body, timeout=self.timeout)
+        response = requests.post(
+            endpoint,
+            headers=headers,
+            json=body,
+            timeout=self.timeout,
+            allow_redirects=False,
+        )
         response.raise_for_status()
         data = response.json()
 
@@ -291,7 +383,13 @@ class AnthropicProvider(BaseAIProvider):
         if system_prompt:
             body["system"] = system_prompt
 
-        response = requests.post(endpoint, headers=headers, json=body, timeout=self.timeout)
+        response = requests.post(
+            endpoint,
+            headers=headers,
+            json=body,
+            timeout=self.timeout,
+            allow_redirects=False,
+        )
         response.raise_for_status()
         data = response.json()
 
@@ -313,7 +411,6 @@ class OpenAICompatibleProvider(OpenAIProvider):
         return (
             os.environ.get("OPENAI_COMPATIBLE_API_KEY")
             or os.environ.get("OLLAMA_API_KEY")
-            or os.environ.get("OPENAI_API_KEY")
             or "not-needed"
         )
 
@@ -618,7 +715,29 @@ class ProviderRegistry:
                 model_name = config.get("model_name")
                 base_url = config.get("base_url")
 
-        provider = provider_cls(api_key=api_key, model_name=model_name, base_url=base_url)
+        req_base_url = (base_url or "").strip().rstrip("/") or None
+        if req_base_url and provider_name != "openai_compatible":
+            raise UnsafeEndpointError(
+                f"Custom base_url is not permitted for provider '{provider_name}'."
+            )
+
+        allow_env_key = True
+        if provider_name == "openai_compatible" and req_base_url:
+            default_url = provider_cls()._default_base_url().rstrip("/")
+            req_base_url = validate_outbound_url(req_base_url, trusted_urls={default_url})
+            allow_env_key = req_base_url == default_url
+            if not allow_env_key and not (api_key or "").strip():
+                api_key = "not-needed"
+
+        init_kwargs: dict[str, Any] = {
+            "api_key": api_key,
+            "model_name": model_name,
+            "base_url": req_base_url,
+        }
+        if not allow_env_key:
+            init_kwargs["allow_env_key"] = False
+
+        provider = provider_cls(**init_kwargs)
 
         # Graceful fallback: If an external provider is selected but has no API key configured,
         # fallback to OfflineBioAgentProvider

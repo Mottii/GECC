@@ -1,9 +1,13 @@
+import io
 import json
+import tarfile
 
 import joblib
 import numpy as np
 import pandas as pd
+import pytest
 
+from src.data.download import extract_archive
 from src.data.preprocess import preprocess
 
 
@@ -55,3 +59,30 @@ def test_preprocess_saves_arrays_and_artifacts(tmp_path):
     assert np.load(processed_dir / "y_test.npy").shape == y_test.shape
     assert joblib.load(artifacts_dir / "label_encoder.pkl").classes_.tolist() == sorted(classes)
     assert json.loads((artifacts_dir / "feature_names.json").read_text()) == feature_names
+
+
+def test_extract_archive_rejects_path_traversal(tmp_path):
+    extract_dir = tmp_path / "extract"
+    extract_dir.mkdir()
+    archive_path = tmp_path / "malicious.tar.gz"
+
+    with tarfile.open(archive_path, "w:gz") as tf:
+        payload = b"evil"
+        info = tarfile.TarInfo("../escape.txt")
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+
+    with pytest.raises(ValueError):
+        extract_archive(archive_path, output_dir=extract_dir)
+
+    assert not (tmp_path / "escape.txt").exists()
+
+    sym_archive = tmp_path / "malicious_sym.tar.gz"
+    with tarfile.open(sym_archive, "w:gz") as tf:
+        info = tarfile.TarInfo("link.txt")
+        info.type = tarfile.SYMTYPE
+        info.linkname = "/etc/passwd"
+        tf.addfile(info)
+
+    with pytest.raises(ValueError):
+        extract_archive(sym_archive, output_dir=extract_dir)

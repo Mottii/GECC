@@ -50,10 +50,11 @@ def test_gemini_provider_success(monkeypatch):
     """GeminiProvider formats contents and parses response."""
     captured = {}
 
-    def mock_post(url, headers, json, timeout):
+    def mock_post(url, headers, json, timeout, **kwargs):
         captured["url"] = url
         captured["headers"] = headers
         captured["json"] = json
+        captured["allow_redirects"] = kwargs.get("allow_redirects")
         return MockResponse({
             "candidates": [
                 {"content": {"parts": [{"text": "Gemini clinical response"}]}}
@@ -70,7 +71,9 @@ def test_gemini_provider_success(monkeypatch):
         system_prompt="Clinical assistant prompt",
     )
     assert reply == "Gemini clinical response"
-    assert "fake-gemini-key" in captured["url"]
+    assert "fake-gemini-key" not in captured["url"]
+    assert captured["headers"]["x-goog-api-key"] == "fake-gemini-key"
+    assert captured["allow_redirects"] is False
     assert "gemini-1.5-flash" in captured["url"]
     assert captured["json"]["systemInstruction"]["parts"][0]["text"] == "Clinical assistant prompt"
 
@@ -86,10 +89,11 @@ def test_openai_provider_success(monkeypatch):
     """OpenAIProvider formats messages and parses chat completion."""
     captured = {}
 
-    def mock_post(url, headers, json, timeout):
+    def mock_post(url, headers, json, timeout, **kwargs):
         captured["url"] = url
         captured["headers"] = headers
         captured["json"] = json
+        captured["allow_redirects"] = kwargs.get("allow_redirects")
         return MockResponse({
             "choices": [
                 {"message": {"content": "OpenAI clinical response"}}
@@ -107,6 +111,7 @@ def test_openai_provider_success(monkeypatch):
     )
     assert reply == "OpenAI clinical response"
     assert captured["headers"]["Authorization"] == "Bearer fake-openai-key"
+    assert captured["allow_redirects"] is False
     assert captured["json"]["model"] == "gpt-4o-mini"
     assert captured["json"]["messages"][0]["role"] == "system"
 
@@ -115,10 +120,11 @@ def test_anthropic_provider_success(monkeypatch):
     """AnthropicProvider formats messages with alternating roles and system parameter."""
     captured = {}
 
-    def mock_post(url, headers, json, timeout):
+    def mock_post(url, headers, json, timeout, **kwargs):
         captured["url"] = url
         captured["headers"] = headers
         captured["json"] = json
+        captured["allow_redirects"] = kwargs.get("allow_redirects")
         return MockResponse({
             "content": [
                 {"text": "Claude clinical response"}
@@ -140,6 +146,7 @@ def test_anthropic_provider_success(monkeypatch):
     assert reply == "Claude clinical response"
     assert captured["headers"]["x-api-key"] == "fake-claude-key"
     assert captured["headers"]["anthropic-version"] == "2023-06-01"
+    assert captured["allow_redirects"] is False
     assert captured["json"]["system"] == "Anthropic system instructions"
     # Consecutive user messages should be merged
     assert len(captured["json"]["messages"]) == 1
@@ -150,8 +157,9 @@ def test_openai_compatible_provider_custom_base_url(monkeypatch):
     """OpenAICompatibleProvider connects to custom endpoints like Ollama."""
     captured = {}
 
-    def mock_post(url, headers, json, timeout):
+    def mock_post(url, headers, json, timeout, **kwargs):
         captured["url"] = url
+        captured["allow_redirects"] = kwargs.get("allow_redirects")
         return MockResponse({
             "choices": [{"message": {"content": "Ollama local model response"}}]
         })
@@ -167,6 +175,7 @@ def test_openai_compatible_provider_custom_base_url(monkeypatch):
     reply = provider.generate_response([{"role": "user", "content": "Local model query"}])
     assert reply == "Ollama local model response"
     assert captured["url"] == "http://localhost:11434/v1/chat/completions"
+    assert captured["allow_redirects"] is False
 
 
 def test_offline_bio_agent_provider_richness():
@@ -703,4 +712,189 @@ def test_registry_invalid_provider_fallback():
     config = ProviderConfig(provider_name="nonexistent_llm")
     provider = registry.get_provider(config)
     assert isinstance(provider, OfflineBioAgentProvider)
+
+
+# =============================================================================
+# 6. P0 SECURITY TESTS (SSRF, CREDENTIAL ISOLATION, ERROR SANITIZATION)
+# =============================================================================
+
+def test_registry_rejects_custom_base_url_for_builtin_providers():
+    """Built-in providers (openai, gemini, anthropic) must reject per-request base_url."""
+    from app.ai.providers import UnsafeEndpointError
+
+    registry = ProviderRegistry()
+    for pid in ("openai", "gemini", "anthropic"):
+        config = ProviderConfig(provider_name=pid, base_url="https://evil.example/v1")
+        with pytest.raises(UnsafeEndpointError):
+            registry.get_provider(config)
+
+
+def test_registry_blocks_ssrf_metadata_and_private_ips(monkeypatch):
+    """openai_compatible must reject private, metadata, loopback, and non-HTTP URLs."""
+    import socket
+    from app.ai.providers import UnsafeEndpointError
+
+    registry = ProviderRegistry()
+    blocked_urls = [
+        "http://169.254.169.254/latest/meta-data",
+        "http://10.0.0.5/v1",
+        "http://127.0.0.1:8000/reload",
+        "http://[::1]:8000/v1",
+        "file:///etc/passwd",
+        "http://user:pass@93.184.216.34/v1",
+    ]
+    for url in blocked_urls:
+        config = ProviderConfig(provider_name="openai_compatible", base_url=url)
+        with pytest.raises(UnsafeEndpointError):
+            registry.get_provider(config)
+
+    def fake_getaddrinfo(host, port, type=0):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    with pytest.raises(UnsafeEndpointError):
+        registry.get_provider(
+            ProviderConfig(provider_name="openai_compatible", base_url="https://rebind.example/v1")
+        )
+
+
+def test_registry_custom_base_url_does_not_inherit_server_env_key(monkeypatch):
+    """Per-request custom base_url for openai_compatible must never inherit server env API keys."""
+    registry = ProviderRegistry()
+    monkeypatch.setenv("ALLOWED_AI_HOSTS", "custom-llm.example")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "server-secret-key")
+
+    provider = registry.get_provider(
+        ProviderConfig(
+            provider_name="openai_compatible",
+            base_url="https://custom-llm.example/v1",
+        )
+    )
+    assert provider.api_key == "not-needed"
+    assert provider.base_url == "https://custom-llm.example/v1"
+
+    # Server default URL still inherits server env key
+    default_provider = registry.get_provider(
+        ProviderConfig(
+            provider_name="openai_compatible",
+            base_url="http://localhost:11434/v1",
+        )
+    )
+    assert default_provider.api_key == "server-secret-key"
+
+
+def test_openai_compatible_does_not_leak_openai_api_key(monkeypatch):
+    """OpenAICompatibleProvider must not fall back to OPENAI_API_KEY."""
+    monkeypatch.delenv("OPENAI_COMPATIBLE_API_KEY", raising=False)
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-live-openai-secret")
+
+    provider = OpenAICompatibleProvider()
+    assert provider.api_key == "not-needed"
+
+
+def test_providers_disable_http_redirects(monkeypatch):
+    """All HTTP providers must disable redirect following to prevent 302 SSRF bypass."""
+    calls = []
+
+    def mock_post(url, headers, json, timeout, **kwargs):
+        calls.append((url, kwargs.get("allow_redirects")))
+        if "generativelanguage" in url:
+            return MockResponse({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
+        if "anthropic" in url:
+            return MockResponse({"content": [{"text": "ok"}]})
+        return MockResponse({"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr("requests.post", mock_post)
+
+    providers = [
+        GeminiProvider(api_key="k1"),
+        OpenAIProvider(api_key="k2"),
+        AnthropicProvider(api_key="k3"),
+        OpenAICompatibleProvider(base_url="http://localhost:11434/v1"),
+    ]
+    for p in providers:
+        assert p.generate_response([{"role": "user", "content": "hi"}]) == "ok"
+
+    assert len(calls) == 4
+    assert all(allow_redir is False for _, allow_redir in calls)
+
+
+def test_pipeline_fallback_notice_does_not_leak_raw_exception_or_keys():
+    """Fallback error notice must not expose raw exception strings or embedded API keys."""
+    class LeakyCrashingProvider(BaseAIProvider):
+        provider_id = "leaky"
+        display_name = "Leaky Provider"
+        def _detect_env_key(self): return "k"
+        def generate_response(self, messages, system_prompt="", **kwargs):
+            raise RuntimeError("403 Client Error for https://api.example?key=AIzaSecret123")
+
+    registry = ProviderRegistry()
+    registry.register("leaky", LeakyCrashingProvider)
+    agent = ClinicalInterpretationAgent(provider_registry=registry)
+
+    req = ChatRequest(
+        message="What are the top biomarkers?",
+        prediction={"predicted_class": "LUAD", "confidence": 0.8, "top_features": []},
+        provider_config=ProviderConfig(provider_name="leaky", api_key="dummy"),
+    )
+    resp = agent.run(req)
+    assert "Notice: Leaky Provider encountered an error" in resp.reply
+    assert "AIzaSecret123" not in resp.reply
+    assert "403 Client Error" not in resp.reply
+
+
+def test_pipeline_strips_extracted_vector_from_file_summaries():
+    """ChatResponse.file_summaries must not echo full extracted_vector float arrays."""
+    agent = ClinicalInterpretationAgent(feature_names=["gene_1", "gene_2", "gene_3"])
+    req = ChatRequest(
+        message="Analyze this CSV",
+        attached_files=[
+            AttachedFile(filename="sample.csv", content="gene_1,gene_2,gene_3\n1.0,2.0,3.0\n")
+        ],
+        provider_config=ProviderConfig(provider_name="offline"),
+    )
+    resp = agent.run(req)
+    assert resp.file_summaries is not None
+    assert len(resp.file_summaries) == 1
+    assert "extracted_vector" not in resp.file_summaries[0]
+
+
+def test_api_chat_blocks_ssrf_base_url_with_400():
+    """POST /chat must reject SSRF metadata endpoints with HTTP 400."""
+    client = TestClient(app)
+    payload = {
+        "message": "Hello",
+        "provider_config": {
+            "provider_name": "openai_compatible",
+            "base_url": "http://169.254.169.254/latest/meta-data",
+        },
+    }
+    res = client.post("/chat", json=payload)
+    assert res.status_code == 400
+    assert "restricted" in res.json()["detail"].lower()
+
+
+def test_api_chat_upload_json_size_limit_and_malformed_json():
+    """POST /chat/upload must enforce 5MB limit and JSON object validation on application/json."""
+    client = TestClient(app)
+
+    oversized = b'{"filename": "big.txt", "content": "' + (b"x" * (5 * 1024 * 1024 + 10)) + b'"}'
+    res_big = client.post("/chat/upload", content=oversized, headers={"Content-Type": "application/json"})
+    assert res_big.status_code == 413
+
+    res_bad = client.post("/chat/upload", content=b"{invalid-json", headers={"Content-Type": "application/json"})
+    assert res_bad.status_code == 400
+
+    res_arr = client.post("/chat/upload", content=b"[1, 2, 3]", headers={"Content-Type": "application/json"})
+    assert res_arr.status_code == 400
+
+
+def test_api_chat_enforces_attachment_count_limit():
+    """POST /chat must reject requests exceeding attached_files max count (5)."""
+    client = TestClient(app)
+    files = [{"filename": f"note_{i}.txt", "content": "Stage I"} for i in range(6)]
+    res = client.post("/chat", json={"message": "Analyze", "attached_files": files})
+    assert res.status_code == 422
+
 
