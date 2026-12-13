@@ -1,6 +1,6 @@
-# Gene Expression Cancer Classifier
+# DetectAI — Gene Expression Cancer Classifier
 
-Full-stack ML project for classifying cancer type from RNA-Seq gene expression profiles. It includes a UCI dataset downloader, preprocessing pipeline, PyTorch DNN trainer, FastAPI inference API, vanilla frontend, tests, and Docker setup.
+Full-stack ML application for classifying five TCGA pan-cancer cohorts (`BRCA`, `COAD`, `KIRC`, `LUAD`, `PRAD`) from RNA-Seq gene expression profiles. Includes a leak-free preprocessing pipeline, PyTorch DNN with post-hoc temperature scaling, autoencoder out-of-distribution (OOD) gating, single-pass Input × Gradient feature attributions, classic ML 5-fold cross-validation benchmarks, a hardened FastAPI inference & pluggable AI clinical assistant backend, vanilla JS/Chart.js frontend, tests, and Docker support.
 
 ## Setup
 
@@ -10,6 +10,8 @@ source .venv/bin/activate
 pip install -r requirements.txt
 export PYTHONPATH=.
 ```
+
+Copy `.env.example` to `.env` to configure optional CORS origins, `/reload` token protection, or external LLM providers (default is 100% local `OfflineBioAgentProvider` with zero API keys required).
 
 ## Data
 
@@ -21,44 +23,43 @@ python -m src.data.download
 
 Expected raw files:
 
-- `data/raw/TCGA-PANCAN-HiSeq-801x20531/data.csv`
-- `data/raw/TCGA-PANCAN-HiSeq-801x20531/labels.csv`
+- `data/raw/TCGA-PANCAN-HiSeq-801x20531/data.csv` (801 samples × 20,531 anonymized `gene_XXXX` features)
+- `data/raw/TCGA-PANCAN-HiSeq-801x20531/labels.csv` (`BRCA: 300, KIRC: 146, LUAD: 141, PRAD: 136, COAD: 78`)
 
-## Train
+## Train, Cross-Validate & Tune
 
-```bash
-python scripts/train.py
-```
-
-Training saves:
-
-- `models/saved/deep_net_best.pth`
-- `models/artifacts/scaler.pkl`
-- `models/artifacts/label_encoder.pkl`
-- `models/artifacts/feature_names.json`
-- `models/artifacts/training_manifest.json`
-- processed NumPy arrays in `data/processed/`
-
-Text evaluation runs by default. To also write Matplotlib report plots, run:
+Run full deterministic training (`EPOCHS=100`, `EARLY_STOPPING=10`, post-hoc validation temperature scaling, autoencoder OOD training, and held-out test demo profile extraction):
 
 ```bash
 python scripts/train.py --plots
+```
+
+Training writes:
+
+- `models/saved/deep_net_best.pth` and `models/saved/autoencoder.pth`
+- `models/artifacts/scaler.pkl`, `label_encoder.pkl`, `pca_reducer.pkl`
+- `models/artifacts/feature_names.json`, `pca_reference_points.json`, `temperature.json`, `ood_threshold.json`, `demo_profiles.json`, `training_manifest.json`
+- processed NumPy arrays in `data/processed/` and evaluation plots in `data/processed/reports/`
+
+Evaluate the saved checkpoint with calibrated NLL and ECE metrics:
+
+```bash
 python scripts/evaluate.py --plots
 ```
 
-Run stratified cross-validation benchmarks:
+Run leak-free stratified 5-fold cross-validation across Logistic Regression, Random Forest, SVM (RBF), HistGradientBoosting, and PyTorch DNN:
 
 ```bash
-python scripts/cross_validate.py
+python scripts/cross_validate.py --folds 5 --dnn-epochs 25
 ```
 
-Run DNN hyperparameter search:
+Run leak-free DNN random-search hyperparameter tuning:
 
 ```bash
 python scripts/tune_dnn.py --trials 12 --epochs 25
 ```
 
-## Run The API
+## Run The API & Frontend
 
 ```bash
 uvicorn app.main:app --reload
@@ -69,8 +70,11 @@ Open:
 - API docs: `http://127.0.0.1:8000/docs`
 - Frontend: `http://127.0.0.1:8000/frontend/index.html`
 
-If model artifacts are missing, the API still starts and `/health` reports what must be created before prediction.
-The API also exposes `/metadata` with model version and confidence-threshold settings.
+Key endpoints:
+- `GET /health`, `GET /metadata`, `GET /classes`, `GET /features`, `GET /pca_reference`, `GET /demo_profiles`
+- `POST /predict` — accepts 2,000 selected features, 20,531 raw features, or a feature dictionary; returns calibrated class probabilities, supporting (`+`) and opposing (`-`) Input × Gradient attributions, 2D PCA coordinates, and autoencoder OOD score
+- `GET /ai/providers`, `POST /chat/upload`, `POST /chat` — pluggable AI clinical assistant (offline bio-agent, Gemini, OpenAI, Anthropic, or OpenAI-compatible endpoints with SSRF and credential-isolation guards; see [AI_AGENT_PIPELINE.md](AI_AGENT_PIPELINE.md))
+- `POST /reload` — reloads artifacts from disk (protected by `RELOAD_API_TOKEN` header `X-Reload-Token`, or loopback-only when unset)
 
 ## Predict From CLI
 
@@ -83,7 +87,7 @@ The CSV should contain one sample row with the selected feature count produced b
 ## Test
 
 ```bash
-pytest
+pytest -v
 ```
 
 ## Docker
