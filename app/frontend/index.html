@@ -109,7 +109,7 @@
 
           <div id="chatMessages" class="chat-messages">
             <div class="chat-bubble model">
-              Hello! I am your AI clinical assistant. Load a sample and click **Predict** to populate its context. You can also click 📎 to attach clinical pathology notes (.txt, .md), genomic variant files (.json), or expression tables (.csv, .tsv) for multi-modal synthesis.
+              Hello! I am your AI clinical assistant. Load a sample and click <strong>Predict</strong> to populate its context. You can also click 📎 to attach clinical pathology notes (.txt, .md), genomic variant files (.json), or expression tables (.csv, .tsv) for multi-modal synthesis.
             </div>
           </div>
 
@@ -144,7 +144,7 @@
         <button id="closeAiModalBtn" class="modal-close" type="button" aria-label="Close modal">&times;</button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc">Configure your preferred AI reasoning engine. Keys are saved securely in your browser's local storage and passed with your requests.</p>
+        <p class="modal-desc">Configure your preferred AI reasoning engine. API keys are kept only in this tab's session storage (cleared when the tab closes) and sent with chat requests. For shared deployments, configure keys via server environment variables.</p>
         
         <div class="form-group">
           <label for="aiProviderSelect">AI Provider</label>

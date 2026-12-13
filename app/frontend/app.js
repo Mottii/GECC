@@ -1,3 +1,6 @@
+const AI_CONFIG_STORAGE_KEY = "detectai_ai_config";
+const AI_API_KEY_SESSION_KEY = "detectai_ai_api_key";
+
 const state = {
   features: [],
   sample: null,
@@ -73,6 +76,15 @@ const cohortColors = {
 
 };
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function showError(message) {
   errorBox.textContent = message;
   errorBox.hidden = false;
@@ -115,7 +127,7 @@ function clearPrediction() {
   
   chatMessages.innerHTML = `
     <div class="chat-bubble model">
-      Hello! I am your AI clinical assistant. Load a sample and click **Predict** to populate its context. You can also click 📎 to attach clinical pathology notes (.txt, .md), genomic variant files (.json), or expression tables (.csv, .tsv) for multi-modal synthesis.
+      Hello! I am your AI clinical assistant. Load a sample and click <strong>Predict</strong> to populate its context. You can also click 📎 to attach clinical pathology notes (.txt, .md), genomic variant files (.json), or expression tables (.csv, .tsv) for multi-modal synthesis.
     </div>
   `;
   
@@ -224,8 +236,8 @@ function formatNum(value) {
 }
 
 function renderSampleStats(stats, expectedCount) {
+  sampleStats.replaceChildren();
   if (!stats) {
-    sampleStats.innerHTML = "";
     return;
   }
   const rows = [
@@ -236,15 +248,23 @@ function renderSampleStats(stats, expectedCount) {
     ["Max", formatNum(stats.max)],
     ["Zeros", `${stats.zeros}`],
   ];
-  sampleStats.innerHTML = rows
-    .map(
-      ([label, value]) => `
-      <div class="stat-tile">
-        <div class="stat-label">${label}</div>
-        <div class="stat-value">${value}</div>
-      </div>`
-    )
-    .join("");
+  const fragment = document.createDocumentFragment();
+  rows.forEach(([label, value]) => {
+    const tile = document.createElement("div");
+    tile.className = "stat-tile";
+
+    const labelEl = document.createElement("div");
+    labelEl.className = "stat-label";
+    labelEl.textContent = label;
+
+    const valueEl = document.createElement("div");
+    valueEl.className = "stat-value";
+    valueEl.textContent = value;
+
+    tile.append(labelEl, valueEl);
+    fragment.appendChild(tile);
+  });
+  sampleStats.appendChild(fragment);
 }
 
 // DROPACTION IMPLEMENTATION
@@ -375,6 +395,46 @@ predictBtn.addEventListener("click", async () => {
   }
 });
 
+function renderGeneRows(container, items, options = {}) {
+  if (!container) return;
+  container.replaceChildren();
+  if (!items || items.length === 0) {
+    if (options.emptyMessage) {
+      const empty = document.createElement("div");
+      empty.style.fontSize = "0.8rem";
+      empty.style.color = "#94a3b8";
+      empty.style.padding = "4px";
+      empty.textContent = options.emptyMessage;
+      container.appendChild(empty);
+    }
+    return;
+  }
+
+  items.forEach((item) => {
+    const row = document.createElement("div");
+    row.className = "gene-row";
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "gene-name";
+    if (options.color) {
+      nameSpan.style.color = options.color;
+    }
+    const sign = item.attribution > 0 ? "+" : "";
+    const attrText =
+      item.attribution !== undefined && item.attribution !== null
+        ? ` (${sign}${Number(item.attribution).toFixed(3)})`
+        : "";
+    nameSpan.textContent = `${item.gene}${attrText}`;
+
+    const valSpan = document.createElement("span");
+    valSpan.className = "gene-value";
+    valSpan.textContent = String(item.expression);
+
+    row.append(nameSpan, valSpan);
+    container.appendChild(row);
+  });
+}
+
 function renderResult(result) {
   resultPlaceholder.hidden = true;
   resultContent.hidden = false;
@@ -382,43 +442,33 @@ function renderResult(result) {
   predBadge.textContent = result.predicted_class;
   confidence.textContent = `Confidence: ${(result.confidence * 100).toFixed(1)}%`;
 
-  probChart.innerHTML = "";
+  probChart.replaceChildren();
   Object.entries(result.class_probabilities).forEach(([label, value]) => {
     const row = document.createElement("div");
     row.className = "prob-row";
-    row.innerHTML = `
-      <span>${label}</span>
-      <div class="bar-track"><div class="bar-fill" style="width: ${Math.max(0, Math.min(100, value * 100))}%"></div></div>
-      <span>${(value * 100).toFixed(1)}%</span>
-    `;
+
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = label;
+
+    const barTrack = document.createElement("div");
+    barTrack.className = "bar-track";
+    const barFill = document.createElement("div");
+    barFill.className = "bar-fill";
+    barFill.style.width = `${Math.max(0, Math.min(100, value * 100))}%`;
+    barTrack.appendChild(barFill);
+
+    const pctSpan = document.createElement("span");
+    pctSpan.textContent = `${(value * 100).toFixed(1)}%`;
+
+    row.append(labelSpan, barTrack, pctSpan);
     probChart.appendChild(row);
   });
 
-  topGenes.innerHTML = "";
-  (result.top_features || []).forEach((item) => {
-    const row = document.createElement("div");
-    row.className = "gene-row";
-    const sign = item.attribution > 0 ? "+" : "";
-    const attrText = item.attribution !== undefined && item.attribution !== null ? ` (${sign}${item.attribution.toFixed(3)})` : "";
-    row.innerHTML = `<span class="gene-name">${item.gene}${attrText}</span><span class="gene-value">${item.expression}</span>`;
-    topGenes.appendChild(row);
+  renderGeneRows(topGenes, result.top_features || []);
+  renderGeneRows(suppressedGenes, result.suppressed_features || [], {
+    color: "#ef4444",
+    emptyMessage: "No significant suppressors",
   });
-
-  if (suppressedGenes) {
-    suppressedGenes.innerHTML = "";
-    if (result.suppressed_features && result.suppressed_features.length > 0) {
-      result.suppressed_features.forEach((item) => {
-        const row = document.createElement("div");
-        row.className = "gene-row";
-        const sign = item.attribution > 0 ? "+" : "";
-        const attrText = item.attribution !== undefined && item.attribution !== null ? ` (${sign}${item.attribution.toFixed(3)})` : "";
-        row.innerHTML = `<span class="gene-name" style="color: #ef4444;">${item.gene}${attrText}</span><span class="gene-value">${item.expression}</span>`;
-        suppressedGenes.appendChild(row);
-      });
-    } else {
-      suppressedGenes.innerHTML = '<div style="font-size: 0.8rem; color: #94a3b8; padding: 4px;">No significant suppressors</div>';
-    }
-  }
 
   renderInsights(result);
 }
@@ -466,7 +516,13 @@ function renderInsights(result) {
   }
 
   insightSummary.textContent = summary;
-  insightList.innerHTML = insights.map((item) => `<div class="insight-item">${item}</div>`).join("");
+  insightList.replaceChildren();
+  insights.forEach((item) => {
+    const itemEl = document.createElement("div");
+    itemEl.className = "insight-item";
+    itemEl.textContent = item;
+    insightList.appendChild(itemEl);
+  });
 }
 
 // CHART MANAGEMENT
@@ -589,22 +645,37 @@ function appendChatBubble(role, text, providerUsed = null, structuredInsights = 
   bubble.id = bubbleId;
 
   if (role === "model" && text !== "Analyzing...") {
-    let contentHtml = "";
     if (providerUsed) {
-      contentHtml += `<span class="provider-tag">${providerUsed}</span><br>`;
+      const tag = document.createElement("span");
+      tag.className = "provider-tag";
+      tag.textContent = providerUsed;
+      bubble.appendChild(tag);
+      bubble.appendChild(document.createElement("br"));
     }
-    contentHtml += formatMarkdown(text);
+
+    const bodyEl = document.createElement("div");
+    bodyEl.innerHTML = formatMarkdown(text);
+    bubble.appendChild(bodyEl);
 
     if (structuredInsights && structuredInsights.ihc_recommendations && structuredInsights.ihc_recommendations.length > 0) {
-      const ihcTags = structuredInsights.ihc_recommendations.slice(0, 5).map(m => `<code>${m}</code>`).join(" ");
-      contentHtml += `
-        <div class="chat-structured-card">
-          <div class="card-title">🔬 Confirmatory IHC Recommendations</div>
-          <div>${ihcTags}</div>
-        </div>
-      `;
+      const card = document.createElement("div");
+      card.className = "chat-structured-card";
+
+      const title = document.createElement("div");
+      title.className = "card-title";
+      title.textContent = "🔬 Confirmatory IHC Recommendations";
+
+      const tagsWrap = document.createElement("div");
+      structuredInsights.ihc_recommendations.slice(0, 5).forEach((marker, idx) => {
+        if (idx > 0) tagsWrap.appendChild(document.createTextNode(" "));
+        const codeEl = document.createElement("code");
+        codeEl.textContent = String(marker);
+        tagsWrap.appendChild(codeEl);
+      });
+
+      card.append(title, tagsWrap);
+      bubble.appendChild(card);
     }
-    bubble.innerHTML = contentHtml;
   } else {
     bubble.textContent = text;
   }
@@ -620,10 +691,7 @@ function removeChatBubble(id) {
 }
 
 function formatMarkdown(text) {
-  let html = text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
+  let html = escapeHtml(text)
     .replace(/^### (.*?)$/gm, '<h4 style="margin: 6px 0 4px; color: var(--accent);">$1</h4>')
     .replace(/^## (.*?)$/gm, '<h3 style="margin: 8px 0 6px;">$1</h3>')
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
@@ -743,24 +811,33 @@ function setupChatAttachments() {
 
 function renderAttachedFilesPreview() {
   if (!attachedFilesPreview) return;
+  attachedFilesPreview.replaceChildren();
   if (state.attachedFiles.length === 0) {
     attachedFilesPreview.hidden = true;
-    attachedFilesPreview.innerHTML = "";
     return;
   }
 
   attachedFilesPreview.hidden = false;
-  attachedFilesPreview.innerHTML = state.attachedFiles.map((f, idx) => `
-    <div class="file-attachment-chip" data-idx="${idx}">
-      <span class="file-chip-name" title="${f.filename}">📄 ${f.filename}</span>
-      <span class="file-chip-type">${f.file_type}</span>
-      <button type="button" class="file-chip-remove" data-idx="${idx}" title="Remove file">&times;</button>
-    </div>
-  `).join("");
+  state.attachedFiles.forEach((f, idx) => {
+    const chip = document.createElement("div");
+    chip.className = "file-attachment-chip";
+    chip.dataset.idx = String(idx);
 
-  attachedFilesPreview.querySelectorAll(".file-chip-remove").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const idx = parseInt(btn.getAttribute("data-idx"), 10);
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "file-chip-name";
+    nameSpan.title = f.filename;
+    nameSpan.textContent = `📄 ${f.filename}`;
+
+    const typeSpan = document.createElement("span");
+    typeSpan.className = "file-chip-type";
+    typeSpan.textContent = f.file_type || "file";
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "file-chip-remove";
+    removeBtn.title = "Remove file";
+    removeBtn.textContent = "×";
+    removeBtn.addEventListener("click", () => {
       state.attachedFiles.splice(idx, 1);
       renderAttachedFilesPreview();
       if (state.attachedFiles.length === 0 && !state.currentPrediction) {
@@ -768,6 +845,9 @@ function renderAttachedFilesPreview() {
         sendChatBtn.disabled = true;
       }
     });
+
+    chip.append(nameSpan, typeSpan, removeBtn);
+    attachedFilesPreview.appendChild(chip);
   });
 }
 
@@ -789,10 +869,20 @@ function setupQuickChips() {
 // AI CONFIGURATION & MODAL
 function loadAiConfig() {
   try {
-    const saved = localStorage.getItem("detectai_ai_config");
+    const saved = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
     if (saved) {
-      state.aiConfig = Object.assign({}, state.aiConfig, JSON.parse(saved));
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === "object") {
+        if (Object.prototype.hasOwnProperty.call(parsed, "api_key")) {
+          delete parsed.api_key;
+          localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(parsed));
+        }
+        state.aiConfig.provider_name = parsed.provider_name || "auto";
+        state.aiConfig.model_name = parsed.model_name || "";
+        state.aiConfig.base_url = parsed.base_url || "";
+      }
     }
+    state.aiConfig.api_key = sessionStorage.getItem(AI_API_KEY_SESSION_KEY) || "";
   } catch (err) {
     console.warn("Failed to load saved AI config:", err);
   }
@@ -867,25 +957,46 @@ function closeAiModal() {
 }
 
 function saveAiConfig() {
+  const providerName = aiProviderSelect.value;
+  const apiKey = aiApiKeyInput.value.trim();
+  const modelName = aiModelInput.value.trim();
+  const baseUrl = providerName === "openai_compatible" ? aiBaseUrlInput.value.trim() : "";
+
   state.aiConfig = {
-    provider_name: aiProviderSelect.value,
-    api_key: aiApiKeyInput.value.trim(),
-    model_name: aiModelInput.value.trim(),
-    base_url: aiBaseUrlInput.value.trim()
+    provider_name: providerName,
+    api_key: apiKey,
+    model_name: modelName,
+    base_url: baseUrl
   };
-  localStorage.setItem("detectai_ai_config", JSON.stringify(state.aiConfig));
+
+  localStorage.setItem(
+    AI_CONFIG_STORAGE_KEY,
+    JSON.stringify({
+      provider_name: providerName,
+      model_name: modelName,
+      base_url: baseUrl
+    })
+  );
+
+  if (apiKey) {
+    sessionStorage.setItem(AI_API_KEY_SESSION_KEY, apiKey);
+  } else {
+    sessionStorage.removeItem(AI_API_KEY_SESSION_KEY);
+  }
+
   updateProviderBadge();
   closeAiModal();
 }
 
 function resetAiConfig() {
   state.aiConfig = {
-    provider_name: "auto",
+    provider_name: "offline",
     api_key: "",
     model_name: "",
     base_url: ""
   };
-  localStorage.removeItem("detectai_ai_config");
+  localStorage.removeItem(AI_CONFIG_STORAGE_KEY);
+  sessionStorage.removeItem(AI_API_KEY_SESSION_KEY);
   updateProviderBadge();
   closeAiModal();
 }
