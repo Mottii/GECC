@@ -860,3 +860,41 @@ def test_pipeline_strips_extracted_vector_from_file_summaries():
     assert "extracted_vector" not in resp.file_summaries[0]
 
 
+def test_api_chat_blocks_ssrf_base_url_with_400():
+    """POST /chat must reject SSRF metadata endpoints with HTTP 400."""
+    client = TestClient(app)
+    payload = {
+        "message": "Hello",
+        "provider_config": {
+            "provider_name": "openai_compatible",
+            "base_url": "http://169.254.169.254/latest/meta-data",
+        },
+    }
+    res = client.post("/chat", json=payload)
+    assert res.status_code == 400
+    assert "restricted" in res.json()["detail"].lower()
+
+
+def test_api_chat_upload_json_size_limit_and_malformed_json():
+    """POST /chat/upload must enforce 5MB limit and JSON object validation on application/json."""
+    client = TestClient(app)
+
+    oversized = b'{"filename": "big.txt", "content": "' + (b"x" * (5 * 1024 * 1024 + 10)) + b'"}'
+    res_big = client.post("/chat/upload", content=oversized, headers={"Content-Type": "application/json"})
+    assert res_big.status_code == 413
+
+    res_bad = client.post("/chat/upload", content=b"{invalid-json", headers={"Content-Type": "application/json"})
+    assert res_bad.status_code == 400
+
+    res_arr = client.post("/chat/upload", content=b"[1, 2, 3]", headers={"Content-Type": "application/json"})
+    assert res_arr.status_code == 400
+
+
+def test_api_chat_enforces_attachment_count_limit():
+    """POST /chat must reject requests exceeding attached_files max count (5)."""
+    client = TestClient(app)
+    files = [{"filename": f"note_{i}.txt", "content": "Stage I"} for i in range(6)]
+    res = client.post("/chat", json={"message": "Analyze", "attached_files": files})
+    assert res.status_code == 422
+
+

@@ -1,5 +1,10 @@
+import hmac
 import json
+import logging
 import os
+from pathlib import Path
+
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -12,10 +17,15 @@ from app.schemas import (
     ChatResponse,
     FileUploadResponse,
 )
-from app.ai.providers import OfflineBioAgentProvider, registry
+from app.ai.providers import OfflineBioAgentProvider, UnsafeEndpointError, registry
 from app.ai.pipeline import ClinicalInterpretationAgent
 from app.ai.file_parser import parse_attached_file
-from src.utils.config import PCA_REFERENCE_PATH
+from src.utils.config import DEMO_PROFILES_PATH, PCA_REFERENCE_PATH
+
+load_dotenv()
+
+logger = logging.getLogger(__name__)
+FRONTEND_DIR = Path(__file__).resolve().parent / "frontend"
 
 app = FastAPI(
     title="Gene Expression Cancer Classifier API",
@@ -23,13 +33,31 @@ app = FastAPI(
     version="1.0.0",
 )
 
+_raw_origins = os.environ.get(
+    "CORS_ALLOWED_ORIGINS",
+    "http://127.0.0.1:8000,http://localhost:8000",
+)
+ALLOWED_ORIGINS = [origin.strip() for origin in _raw_origins.split(",") if origin.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Reload-Token"],
 )
-app.mount("/frontend", StaticFiles(directory="app/frontend"), name="frontend")
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    return response
+
+
+app.mount("/frontend", StaticFiles(directory=str(FRONTEND_DIR)), name="frontend")
 
 engine = CancerInferenceEngine()
 
@@ -50,7 +78,19 @@ def health():
 
 
 @app.post("/reload")
-def reload_artifacts():
+def reload_artifacts(request: Request):
+    expected_token = os.environ.get("RELOAD_API_TOKEN", "").strip()
+    if expected_token:
+        provided = request.headers.get("x-reload-token", "")
+        if not hmac.compare_digest(provided, expected_token):
+            raise HTTPException(status_code=403, detail="Forbidden: invalid or missing reload token.")
+    else:
+        client_host = request.client.host if request.client else ""
+        if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden: reload endpoint is restricted to local access.",
+            )
     engine.reload()
     return health()
 
@@ -105,19 +145,20 @@ def get_pca_reference():
         with PCA_REFERENCE_PATH.open(encoding="utf-8") as handle:
             return json.load(handle)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to load PCA references: {exc}")
+        logger.exception("Failed to load PCA references.")
+        raise HTTPException(status_code=500, detail="Failed to load PCA references.") from exc
 
 
 @app.get("/demo_profiles")
 def get_demo_profiles():
-    from src.utils.config import DEMO_PROFILES_PATH
     if not DEMO_PROFILES_PATH.exists():
         return {}
     try:
         with DEMO_PROFILES_PATH.open(encoding="utf-8") as handle:
             return json.load(handle)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to load demo profiles: {exc}")
+        logger.exception("Failed to load demo profiles.")
+        raise HTTPException(status_code=500, detail="Failed to load demo profiles.") from exc
 
 
 # -------------------------------------------------------------------------
@@ -143,15 +184,25 @@ async def upload_chat_file(request: Request):
         uploaded_file = form.get("file")
         if not uploaded_file or not hasattr(uploaded_file, "filename"):
             raise HTTPException(status_code=400, detail="No file field uploaded in form data.")
-        filename = uploaded_file.filename
+        filename = uploaded_file.filename or "uploaded_file.txt"
         raw_bytes = await uploaded_file.read()
         if len(raw_bytes) > 5 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="Uploaded file exceeds 5 MB size limit.")
         content = raw_bytes.decode("utf-8", errors="replace")
     elif "application/json" in content_type:
-        data = await request.json()
+        raw_body = await request.body()
+        if len(raw_body) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Uploaded file exceeds 5 MB size limit.")
+        try:
+            data = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(data, dict):
+            raise HTTPException(status_code=400, detail="JSON payload must be an object.")
         filename = data.get("filename", "uploaded_file.txt")
         content = data.get("content", "")
+        if not isinstance(filename, str) or not isinstance(content, str):
+            raise HTTPException(status_code=400, detail="filename and content must be strings.")
     else:
         filename = "attached_file.txt"
         body = await request.body()
@@ -184,7 +235,10 @@ def chat(payload: ChatRequest):
         provider_registry=registry,
         feature_names=engine.feature_names if engine.model_loaded else None,
     )
-    return agent.run(payload)
+    try:
+        return agent.run(payload)
+    except UnsafeEndpointError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def generate_local_fallback_response(message: str, prediction: dict | None) -> str:

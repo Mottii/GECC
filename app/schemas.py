@@ -38,8 +38,8 @@ class ProviderConfig(BaseModel):
 
 
 class AttachedFile(BaseModel):
-    filename: str = Field(..., description="Original filename.")
-    content: str = Field(..., description="File text content or base64 encoded data.")
+    filename: str = Field(..., max_length=255, description="Original filename.")
+    content: str = Field(..., max_length=7_000_000, description="File text content or base64 encoded data.")
     file_type: str | None = Field(None, description="MIME type or file extension.")
 
 
@@ -55,10 +55,10 @@ class FileUploadResponse(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(..., description="The user's query.")
-    history: list[dict[str, Any]] = Field(default_factory=list, description="Conversation history.")
+    message: str = Field(..., max_length=16_000, description="The user's query.")
+    history: list[dict[str, Any]] = Field(default_factory=list, max_length=50, description="Conversation history.")
     prediction: dict[str, Any] | None = Field(None, description="Current prediction context.")
-    attached_files: list[AttachedFile] | None = Field(None, description="Attached files for clinical interpretation.")
+    attached_files: list[AttachedFile] | None = Field(None, max_length=5, description="Attached files for clinical interpretation.")
     provider_config: ProviderConfig | None = Field(None, description="AI provider configuration.")
 
 
