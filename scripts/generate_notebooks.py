@@ -101,7 +101,7 @@ Assess class balance across the 5 pan-cancer cohorts."""
 print(class_counts)
 
 plt.figure(figsize=(8, 4))
-ax = sns.barplot(x=class_counts.index, y=class_counts.values, palette="crest")
+ax = sns.barplot(x=class_counts.index, y=class_counts.values, hue=class_counts.index, palette="crest", legend=False)
 plt.title("Sample Count per Cancer Cohort (Total N=801)", fontsize=13, weight="bold")
 plt.xlabel("Cancer Type", fontsize=11)
 plt.ylabel("Number of Patients", fontsize=11)
@@ -171,7 +171,7 @@ for rank, (gene, var) in enumerate(top_10_genes.items(), 1):
     print(f"  {rank:02d}. {gene}: variance = {var:.4f}")
 
 plt.figure(figsize=(10, 4))
-sns.barplot(x=top_10_genes.index, y=top_10_genes.values, palette="viridis")
+sns.barplot(x=top_10_genes.index, y=top_10_genes.values, hue=top_10_genes.index, palette="viridis", legend=False)
 plt.title("Top 10 Highly Variable Genes (Primary Cancer Candidate Biomarkers)", weight="bold")
 plt.ylabel("Variance")
 plt.xticks(rotation=45)
@@ -199,7 +199,7 @@ In high-dimensional biology ($p \\gg n$, here $p=20,531$ genes vs $n=801$ patien
 
 This notebook demonstrates:
 1. The Feature Selection Data Leakage Flaw (pre-split filtering).
-2. The Empirical Proof: 32 genes (1.6% of the feature space) are contaminated if selection precedes splitting.
+2. The Empirical Proof: 32 leaked-in genes (1.60% of the 2,000-gene feature space, displacing 32 valid training genes for a symmetric difference of 64) are altered when selection precedes splitting.
 3. The Leak-Free Preprocessing Pipeline implementation."""
     ),
     code_cell(
@@ -237,19 +237,22 @@ selector_rigorous = VarianceThreshold()
 X_filt_tr = X_tr.loc[:, selector_rigorous.fit(X_tr).get_support()]
 genes_rigorous = set(X_filt_tr.var(axis=0).nlargest(2000).index)
 
-difference = genes_leaked ^ genes_rigorous
-print(f"Number of genes selected in leaked pipeline:   {len(genes_leaked)}")
-print(f"Number of genes selected in leak-free pipeline: {len(genes_rigorous)}")
-print(f"Discrepancy count (genes differing):            {len(difference)}")
-print(f"Percentage of feature space contaminated:       {len(difference)/2000 * 100:.2f}%")"""
+leaked_in = genes_leaked - genes_rigorous
+displaced = genes_rigorous - genes_leaked
+sym_diff = genes_leaked ^ genes_rigorous
+print(f"Number of genes selected in leaked pipeline:     {len(genes_leaked)}")
+print(f"Number of genes selected in leak-free pipeline:  {len(genes_rigorous)}")
+print(f"Leaked-in genes (included only due to test data): {len(leaked_in)} ({len(leaked_in)/2000 * 100:.2f}%)")
+print(f"Displaced genes (excluded due to test data):      {len(displaced)} ({len(displaced)/2000 * 100:.2f}%)")
+print(f"Total symmetric difference (union - overlap):     {len(sym_diff)}")"""
     ),
     md_cell(
         """## 2. Inspecting the Leaked Genes
 These genes were falsely included/excluded because test set variance influenced selection."""
     ),
     code_cell(
-        """print("Sample of contaminated genes influenced by test set distribution:")
-for gene in list(difference)[:10]:
+        """print("Sample of leaked-in genes influenced by test set distribution:")
+for gene in sorted(leaked_in)[:10]:
     var_all = X[gene].var()
     var_tr = X_tr[gene].var()
     print(f"  {gene}: Full-data var = {var_all:.4f} | Train-only var = {var_tr:.4f}")"""
@@ -291,7 +294,7 @@ plt.show()"""
     ),
     md_cell(
         """## Conclusion:
-1. Feature selection leakage alters **32 genes** in the feature space.
+1. Feature selection leakage swaps **32 genes** into the 2,000-feature panel (1.60% leaked-in, 32 displaced, 64 symmetric difference).
 2. Splitting prior to feature selection guarantees that test samples remain strictly out-of-sample and unobserved.
 3. The resulting arrays are zero-centered, unit-variance scaled, and prepared for deep neural net and baseline training."""
     ),
@@ -385,7 +388,7 @@ results_df = pd.DataFrame(benchmark_results).sort_values("Accuracy", ascending=F
 display(results_df)
 
 plt.figure(figsize=(9, 4))
-sns.barplot(data=results_df, x="Accuracy", y="Model", palette="viridis")
+sns.barplot(data=results_df, x="Accuracy", y="Model", hue="Model", palette="viridis", legend=False)
 plt.title("Model Accuracy Comparison on Held-Out Test Set (N=161)", weight="bold")
 plt.xlim(0.95, 1.005)
 plt.tight_layout()
@@ -396,15 +399,16 @@ plt.show()"""
 Load the validation-fitted temperature from `models/artifacts/temperature.json`, compare uncalibrated ($T=1.0$) vs calibrated test NLL and ECE, and inspect held-out Sample 46 (`sample_129`)."""
     ),
     code_cell(
-        """cal_temp = json.load(open(ROOT / "models" / "artifacts" / "temperature.json"))["temperature"]
+        """with open(ROOT / "models" / "artifacts" / "temperature.json", encoding="utf-8") as f:
+    cal_temp = json.load(f)["temperature"]
 
 with torch.no_grad():
     all_logits = dnn(torch.tensor(X_test, dtype=torch.float32).to(device))
-    uncal_all = torch.softmax(all_logits, dim=-1).cpu().numpy()
-    cal_all = torch.softmax(all_logits / cal_temp, dim=-1).cpu().numpy()
+    uncal_all = torch.softmax(all_logits.double(), dim=-1).cpu().numpy()
+    cal_all = torch.softmax(all_logits.double() / cal_temp, dim=-1).cpu().numpy()
 
 print("Uncalibrated (T=1.0):       ", compute_calibration_metrics(y_test, uncal_all))
-print(f"Calibrated   (T={cal_temp}): ", compute_calibration_metrics(y_test, cal_all))
+print(f"Calibrated   (T={cal_temp:.4f}): ", compute_calibration_metrics(y_test, cal_all))
 
 raw_logits = all_logits[46].cpu().numpy()
 uncalibrated_probs = uncal_all[46]
@@ -412,14 +416,14 @@ calibrated_probs = cal_all[46]
 
 print(f"\\nSample 46 True Cohort: {classes[y_test[46]]}")
 print(f"Uncalibrated Softmax (T=1.0):     Max prob = {uncalibrated_probs.max()*100:.2f}% (Pred: {classes[uncalibrated_probs.argmax()]})")
-print(f"Calibrated Softmax   (T={cal_temp}): Max prob = {calibrated_probs.max()*100:.2f}% (Pred: {classes[calibrated_probs.argmax()]})")
+print(f"Calibrated Softmax   (T={cal_temp:.4f}): Max prob = {calibrated_probs.max()*100:.2f}% (Pred: {classes[calibrated_probs.argmax()]})")
 
 # Visual comparison
 fig, ax = plt.subplots(figsize=(8, 4))
 x_axis = np.arange(len(classes))
 width = 0.35
 ax.bar(x_axis - width/2, uncalibrated_probs, width, label='Uncalibrated (T=1.0)', color='#ef4444')
-ax.bar(x_axis + width/2, calibrated_probs, width, label=f'Calibrated (T={cal_temp})', color='#3b82f6')
+ax.bar(x_axis + width/2, calibrated_probs, width, label=f'Calibrated (T={cal_temp:.4f})', color='#3b82f6')
 ax.axhline(0.75, color='orange', linestyle='--', label='Clinical Confidence Threshold (0.75)')
 ax.set_xticks(x_axis)
 ax.set_xticklabels(classes)
@@ -436,11 +440,12 @@ $$\\text{Attribution}_i = x_i \\cdot \\frac{\\partial z_{\\text{pred}}}{\\partia
 Positive values indicate features pushing the model logit *toward* the predicted class (supporting features), while negative values indicate features pushing *away from* the predicted class (opposing features; negative attribution does not imply down-regulated tumor suppressor expression, and UCI `gene_XXXX` IDs are anonymized)."""
     ),
     code_cell(
-        """with open(ROOT / "models" / "artifacts" / "feature_names.json") as f:
+        """with open(ROOT / "models" / "artifacts" / "feature_names.json", encoding="utf-8") as f:
     feature_names = json.load(f)
 
 engine = CancerInferenceEngine(device=torch.device("cpu"))
-demo_profiles = json.load(open(ROOT / "models" / "artifacts" / "demo_profiles.json"))
+with open(ROOT / "models" / "artifacts" / "demo_profiles.json", encoding="utf-8") as f:
+    demo_profiles = json.load(f)
 
 brca_result = engine.predict(demo_profiles["brca"]["gene_values"])
 
@@ -471,11 +476,13 @@ with torch.no_grad():
     zero_scaled = torch.tensor(scaler.transform(np.zeros((1, 2000))), dtype=torch.float32).to(device)
     zero_err = ae.reconstruction_error(zero_scaled).cpu().item()
 
-    # Random uniform noise error
-    noise_scaled = torch.tensor(scaler.transform(np.random.uniform(0, 15, size=(50, 2000))), dtype=torch.float32).to(device)
+    # Random uniform noise error (deterministic seed)
+    rng = np.random.default_rng(42)
+    noise_scaled = torch.tensor(scaler.transform(rng.uniform(0, 15, size=(50, 2000))), dtype=torch.float32).to(device)
     noise_err = ae.reconstruction_error(noise_scaled).cpu().numpy().mean()
 
-ood_threshold = json.load(open(ROOT / "models" / "artifacts" / "ood_threshold.json"))["ood_threshold"]
+with open(ROOT / "models" / "artifacts" / "ood_threshold.json", encoding="utf-8") as f:
+    ood_threshold = json.load(f)["ood_threshold"]
 
 print(f"In-Distribution Test Error Mean: {in_dist_err.mean():.4f} (Max: {in_dist_err.max():.4f})")
 print(f"OOD Cutoff Threshold:            {ood_threshold:.4f}")
