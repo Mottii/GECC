@@ -75,10 +75,10 @@
               </div>
 
               <div>
-                <h3>Driving Biomarkers</h3>
-                <div style="font-size: 0.8rem; font-weight: 600; color: #10b981; margin-bottom: 0.25rem;">Activating Oncogenes (+)</div>
+                <h3>Feature Attributions (Input × Gradient)</h3>
+                <div style="font-size: 0.8rem; font-weight: 600; color: #10b981; margin-bottom: 0.25rem;">Supporting Features (+ Attribution)</div>
                 <div id="topGenes" class="top-genes"></div>
-                <div style="font-size: 0.8rem; font-weight: 600; color: #ef4444; margin-top: 0.6rem; margin-bottom: 0.25rem;">Suppressed Biomarkers (-)</div>
+                <div style="font-size: 0.8rem; font-weight: 600; color: #ef4444; margin-top: 0.6rem; margin-bottom: 0.25rem;">Opposing Features (− Attribution)</div>
                 <div id="suppressedGenes" class="top-genes"></div>
               </div>
             </div>
@@ -115,7 +115,7 @@
 
           <!-- Quick Action Chips -->
           <div class="quick-chips">
-            <button class="chip-btn" type="button" data-prompt="Interpret the driving biomarkers and suppressed genes for this patient.">🧬 Biomarkers</button>
+            <button class="chip-btn" type="button" data-prompt="Interpret the supporting and opposing feature attributions for this patient.">🧬 Attributions</button>
             <button class="chip-btn" type="button" data-prompt="Analyze the attached file evidence and integrate with this prediction.">📄 Analyze File</button>
             <button class="chip-btn" type="button" data-prompt="Generate a full clinical genomic report with confirmatory IHC recommendations.">📋 Report</button>
             <button class="chip-btn" type="button" data-prompt="Perform an ambiguity check on cohort margins and low confidence alerts.">⚠️ Ambiguity</button>

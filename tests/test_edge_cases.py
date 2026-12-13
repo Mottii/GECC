@@ -205,15 +205,15 @@ def test_chat_fallback_clinical_richness():
         "warning": "Confidence 0.7100 is below threshold 0.75.",
     }
 
-    # Query about tumor suppressors
+    # Query about opposing / negative attributions
     resp_suppressed = generate_local_fallback_response("What tumor suppressors are downregulated?", mock_prediction)
-    assert "Suppressed Biomarkers" in resp_suppressed
+    assert "Opposing Feature" in resp_suppressed
     assert "gene_8030" in resp_suppressed
 
-    # Query about biomarkers/drivers
+    # Query about supporting / driving features
     resp_drivers = generate_local_fallback_response("Which genes drive this prediction?", mock_prediction)
     assert "gene_11457" in resp_drivers
-    assert "Activating Drivers" in resp_drivers
+    assert "Supporting Features" in resp_drivers
 
     # Query about confidence / margin
     resp_conf = generate_local_fallback_response("How confident is the model?", mock_prediction)

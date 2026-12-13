@@ -542,40 +542,42 @@ class OfflineBioAgentProvider(BaseAIProvider):
                 file_bullets.append(f"- **{name}:** {summary}")
             file_evidence_str = "\n\n**Attached File Evidence:**\n" + "\n".join(file_bullets)
 
-        # 1. Suppressed biomarkers query
-        if any(w in msg_lower for w in ("suppress", "negative", "tumor suppressor")):
+        # 1. Opposing / negative attribution features query
+        if any(w in msg_lower for w in ("oppos", "suppress", "negative", "tumor suppressor")):
             if suppressed_features:
                 genes_str = ", ".join([
-                    f"{f['gene']} (attr: {f.get('attribution', 'N/A')}, expr: {f['expression']})"
+                    f"{f['gene']} (attr: {f.get('attribution', 'N/A')}, z-expr: {f['expression']})"
                     for f in suppressed_features
                 ])
                 return (
-                    f"**Suppressed Biomarkers & Tumor Suppressors:**\n"
-                    f"For this {predicted_class} sample, key negatively attributing biomarkers include: {genes_str}.\n"
-                    "In oncogenomics, down-regulation of protective tumor suppressors removes critical cell-cycle checkpoints, "
-                    f"significantly contributing to malignant phenotype classification.{file_evidence_str}"
+                    f"**Opposing Feature Attributions (Negative Input x Gradient):**\n"
+                    f"For this {predicted_class} sample, the strongest negatively attributing features are: {genes_str}.\n"
+                    "A negative Input x Gradient score indicates that a feature's expression value pushed the model's "
+                    f"logit away from {predicted_class} (opposing evidence), not necessarily a down-regulated tumor suppressor. "
+                    f"Note: UCI TCGA-PANCAN feature IDs (e.g. `gene_XXXX`) are anonymized indices.{file_evidence_str}"
                 )
             return (
-                f"No strongly suppressed biomarkers were detected for this {predicted_class} profile."
+                f"No strongly opposing (negative-attribution) features were detected for this {predicted_class} profile."
                 f"{file_evidence_str}"
             )
 
-        # 2. Driver genes / biomarkers query
-        if any(w in msg_lower for w in ("gene", "feature", "expression", "driver", "biomarker")):
+        # 2. Supporting / opposing feature attribution query
+        if any(w in msg_lower for w in ("gene", "feature", "expression", "driver", "biomarker", "attribution", "support")):
             pos_str = ", ".join([
-                f"{f['gene']} (expr: {f['expression']}, attr: {f.get('attribution', 'N/A')})"
+                f"{f['gene']} (z-expr: {f['expression']}, attr: {f.get('attribution', 'N/A')})"
                 for f in top_features[:3]
             ]) if top_features else "None"
             neg_str = ", ".join([
-                f"{f['gene']} (expr: {f['expression']}, attr: {f.get('attribution', 'N/A')})"
+                f"{f['gene']} (z-expr: {f['expression']}, attr: {f.get('attribution', 'N/A')})"
                 for f in suppressed_features[:2]
             ]) if suppressed_features else "None"
 
             return (
-                f"**Genomic Attribution Analysis for {predicted_class}** (Confidence: {confidence * 100:.1f}%):\n\n"
-                f"- **Top Activating Drivers (Positive Input x Gradient):** {pos_str}\n"
-                f"- **Suppressed Biomarkers (Negative Input x Gradient):** {neg_str}\n\n"
-                "These biomarkers reflect characteristic oncogenic dysregulations. Attributions combine normalized expression with model gradients to identify true functional drivers."
+                f"**Feature Attribution Analysis for {predicted_class}** (Confidence: {confidence * 100:.1f}%):\n\n"
+                f"- **Top Supporting Features (Positive Input x Gradient):** {pos_str}\n"
+                f"- **Top Opposing Features (Negative Input x Gradient):** {neg_str}\n\n"
+                "Positive Input x Gradient scores push the predicted class logit upward, while negative scores oppose it. "
+                "Note that `gene_XXXX` labels in UCI TCGA-PANCAN are anonymized feature identifiers."
                 f"{file_evidence_str}"
             )
 
@@ -614,8 +616,8 @@ class OfflineBioAgentProvider(BaseAIProvider):
                 f"- **Diagnostic Call:** {predicted_class} ({cohort_info['name']})\n"
                 f"- **Calibrated Confidence:** {confidence * 100:.1f}% ({'Uncertain / Low Confidence' if low_confidence else 'Statistically Robust'})\n"
                 f"- **Canonical Oncogenic Axis:** {cohort_info['pathways']}\n"
-                f"- **Key Activating Drivers:** {', '.join(pos_genes) if pos_genes else 'N/A'}\n"
-                f"- **Suppressed Biomarkers:** {', '.join(neg_genes) if neg_genes else 'N/A'}\n\n"
+                f"- **Key Supporting Features (+ Attribution):** {', '.join(pos_genes) if pos_genes else 'N/A'}\n"
+                f"- **Key Opposing Features (- Attribution):** {', '.join(neg_genes) if neg_genes else 'N/A'}\n\n"
                 f"**Recommended Confirmatory IHC Panel:**\n"
                 f"To definitively establish tissue origin, evaluate biopsy tissue with: `{ihc_str}`.\n\n"
                 f"**Histopathological Correlation:**\n"
@@ -642,10 +644,10 @@ class OfflineBioAgentProvider(BaseAIProvider):
         return (
             f"**Clinical Differential Summary ({predicted_class}):**\n"
             f"- Confidence: {confidence * 100:.1f}% ({'Uncertain / Borderline' if low_confidence else 'Statistically Robust'})\n"
-            f"- Primary Driver: {top_features[0]['gene'] if top_features else 'N/A'}\n"
-            f"- Key Suppressed Gene: {suppressed_features[0]['gene'] if suppressed_features else 'N/A'}\n"
+            f"- Primary Supporting Feature: {top_features[0]['gene'] if top_features else 'N/A'}\n"
+            f"- Primary Opposing Feature: {suppressed_features[0]['gene'] if suppressed_features else 'N/A'}\n"
             f"- Recommended IHC Panel: {', '.join(cohort_info['ihc_panel'][:4])}\n"
-            f"Ask about specific driving biomarkers, suppressed tumor suppressors, attached file evidence, or cohort probability margins for deeper clinical interpretation."
+            f"Ask about supporting or opposing feature attributions, attached file evidence, or cohort probability margins for deeper clinical interpretation."
             f"{file_evidence_str}"
         )
 

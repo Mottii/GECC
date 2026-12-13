@@ -198,14 +198,14 @@ def test_offline_bio_agent_provider_richness():
         "low_confidence": False,
     }
 
-    # Query 1: Suppressed genes
+    # Query 1: Opposing / negative attribution features
     resp_sup = provider.interpret("What tumor suppressors are lost?", mock_prediction)
-    assert "Suppressed Biomarkers" in resp_sup
+    assert "Opposing Feature" in resp_sup
     assert "TP53" in resp_sup
 
-    # Query 2: Drivers
+    # Query 2: Supporting / driving features
     resp_drv = provider.interpret("What are the driving biomarkers?", mock_prediction)
-    assert "Activating Drivers" in resp_drv
+    assert "Supporting Features" in resp_drv
     assert "ESR1" in resp_drv
 
     # Query 3: Confidence
@@ -544,7 +544,7 @@ def test_api_chat_backward_compatibility():
     data = res.json()
     assert "reply" in data
     assert "gene_11457" in data["reply"]
-    assert "Activating Drivers" in data["reply"]
+    assert "Supporting Features" in data["reply"]
 
 
 def test_file_parser_base64_and_whitespace():
