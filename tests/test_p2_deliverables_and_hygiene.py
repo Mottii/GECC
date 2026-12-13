@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ast
+import io
 import json
+import tokenize
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -140,3 +143,34 @@ def test_capstone_deliverables_exist_and_valid():
     prs = PptxPresentation(str(deck))
     assert len(prs.slides) == 9
     assert all(s.has_notes_slide and s.notes_slide.notes_text_frame.text.strip() for s in prs.slides)
+
+
+def test_python310_syntax_and_no_pep701_nested_fstring_quotes():
+    """Ensure all Python source files remain syntax-compatible with Python 3.10."""
+    fstring_start = getattr(tokenize, "FSTRING_START", None)
+    fstring_end = getattr(tokenize, "FSTRING_END", None)
+    issues: list[str] = []
+
+    for folder in ("app", "src", "scripts", "tests"):
+        for path in sorted((ROOT / folder).rglob("*.py")):
+            src = path.read_text(encoding="utf-8")
+            ast.parse(src, filename=str(path))
+            if fstring_start is None or fstring_end is None:
+                continue
+            stack: list[tuple[str, int]] = []
+            for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+                if tok.type == fstring_start:
+                    quote = tok.string.lstrip("fFrRuUbB")
+                    for outer_q, outer_ln in stack:
+                        if len(outer_q) == 1 and outer_q == quote:
+                            issues.append(f"{path.relative_to(ROOT)}:{tok.start[0]} reuses {quote} from line {outer_ln}")
+                    stack.append((quote, tok.start[0]))
+                elif tok.type == fstring_end:
+                    if stack:
+                        stack.pop()
+                elif tok.type == tokenize.STRING and stack:
+                    outer_q = stack[-1][0]
+                    if len(outer_q) == 1 and outer_q in tok.string:
+                        issues.append(f"{path.relative_to(ROOT)}:{tok.start[0]} nests {outer_q} inside f-string")
+
+    assert not issues, "Python 3.10 incompatible f-strings found:\n" + "\n".join(issues)
