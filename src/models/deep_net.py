@@ -52,13 +52,14 @@ class CancerClassifierDNN(nn.Module):
         self,
         val_inputs: torch.Tensor,
         val_targets: torch.Tensor | np.ndarray,
-        lr: float = 0.01,
-        max_iter: int = 50,
+        lr: float = 0.1,
+        max_iter: int = 100,
         device: torch.device | None = None,
     ) -> float:
-        """Fit a post-hoc temperature scalar T to optimize negative log-likelihood on validation logits.
-        
-        Guarantees that softmax probabilities are calibrated to reflect true empirical uncertainty.
+        """Fit a post-hoc temperature scalar T to minimize validation negative log-likelihood.
+
+        Uses unconstrained log(T) parameterization with strong-Wolfe LBFGS (Guo et al., 2017)
+        starting from T = 1.0.
         """
         dev = device or next(self.parameters()).device
         self.eval()
@@ -68,20 +69,25 @@ class CancerClassifierDNN(nn.Module):
         with torch.no_grad():
             logits = self.forward(x_val)
 
-        temp_param = nn.Parameter(torch.ones(1, device=dev) * 1.5)
-        optimizer = torch.optim.LBFGS([temp_param], lr=lr, max_iter=max_iter)
+        log_temp = nn.Parameter(torch.zeros(1, device=dev))
+        optimizer = torch.optim.LBFGS(
+            [log_temp],
+            lr=lr,
+            max_iter=max_iter,
+            line_search_fn="strong_wolfe",
+        )
         criterion = nn.CrossEntropyLoss()
 
         def _step():
             optimizer.zero_grad()
-            t = torch.clamp(temp_param, min=0.1, max=10.0)
+            t = torch.clamp(torch.exp(log_temp), min=0.1, max=10.0)
             loss = criterion(logits / t, y_val)
             loss.backward()
             return loss
 
         optimizer.step(_step)
-        fitted_t = float(torch.clamp(temp_param, min=0.1, max=10.0).item())
-        optimal_t = max(round(fitted_t, 3), 0.1)
+        fitted_t = float(torch.clamp(torch.exp(log_temp), min=0.1, max=10.0).item())
+        optimal_t = max(round(fitted_t, 4), 0.1)
         self.set_temperature(optimal_t)
         return optimal_t
 

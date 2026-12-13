@@ -34,17 +34,23 @@ def aggregate(values: list[float]) -> dict[str, float]:
 
 def select_fold_features(
     X_tr: pd.DataFrame | np.ndarray,
-    X_te: pd.DataFrame | np.ndarray,
+    *others: pd.DataFrame | np.ndarray,
     top_k: int = TOP_K_FEATURES,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, ...]:
     if isinstance(X_tr, pd.DataFrame):
+        medians = X_tr.median(numeric_only=True)
+        X_tr_clean = X_tr.fillna(medians).fillna(0.0)
         selector = VarianceThreshold()
-        selector.fit(X_tr)
-        train_filtered = X_tr.loc[:, selector.get_support()]
+        selector.fit(X_tr_clean)
+        train_filtered = X_tr_clean.loc[:, selector.get_support()]
         k = min(top_k, train_filtered.shape[1])
         top_genes = train_filtered.var(axis=0).nlargest(k).index.tolist()
-        return train_filtered[top_genes].to_numpy(dtype=np.float32), X_te[top_genes].to_numpy(dtype=np.float32)
-    return np.asarray(X_tr, dtype=np.float32), np.asarray(X_te, dtype=np.float32)
+        transformed_others = [
+            df.fillna(medians).fillna(0.0)[top_genes].to_numpy(dtype=np.float32)
+            for df in others
+        ]
+        return (train_filtered[top_genes].to_numpy(dtype=np.float32), *transformed_others)
+    return (np.asarray(X_tr, dtype=np.float32), *(np.asarray(o, dtype=np.float32) for o in others))
 
 
 def run_baseline_cv(X: pd.DataFrame | np.ndarray, y: np.ndarray, folds: int, seed: int) -> dict[str, dict]:
@@ -86,20 +92,20 @@ def run_dnn_cv(
     f1s: list[float] = []
 
     for fold_idx, (train_idx, test_idx) in enumerate(skf.split(X, y), start=1):
-        X_tr_fold, X_test_fold = select_fold_features(
-            X.iloc[train_idx] if isinstance(X, pd.DataFrame) else X[train_idx],
-            X.iloc[test_idx] if isinstance(X, pd.DataFrame) else X[test_idx],
-        )
+        X_train_fold_raw = X.iloc[train_idx] if isinstance(X, pd.DataFrame) else X[train_idx]
+        X_test_fold_raw = X.iloc[test_idx] if isinstance(X, pd.DataFrame) else X[test_idx]
         y_train_fold = y[train_idx]
         y_test_fold = y[test_idx]
 
-        X_tr, X_val, y_tr, y_val = train_test_split(
-            X_tr_fold,
+        X_tr_raw, X_val_raw, y_tr, y_val = train_test_split(
+            X_train_fold_raw,
             y_train_fold,
             test_size=0.15,
             random_state=seed + fold_idx,
             stratify=y_train_fold,
         )
+
+        X_tr, X_val, X_test_fold = select_fold_features(X_tr_raw, X_val_raw, X_test_fold_raw)
 
         scaler = StandardScaler()
         X_tr = scaler.fit_transform(X_tr).astype(np.float32)
@@ -107,17 +113,20 @@ def run_dnn_cv(
         X_test_fold = scaler.transform(X_test_fold).astype(np.float32)
 
         model = CancerClassifierDNN(input_dim=X_tr.shape[1], num_classes=class_count)
-        fold_model_dir = Path(tempfile.mkdtemp(prefix=f"dnn_cv_fold_{fold_idx}_"))
-        trainer = Trainer(model, model_dir=fold_model_dir, seed=seed + fold_idx)
-        trainer.train(X_tr, y_tr, X_val, y_val, epochs=epochs, batch_size=batch_size)
+        with tempfile.TemporaryDirectory(prefix=f"dnn_cv_fold_{fold_idx}_") as tmp_dir:
+            fold_model_dir = Path(tmp_dir)
+            trainer = Trainer(model, model_dir=fold_model_dir, seed=seed + fold_idx)
+            trainer.train(X_tr, y_tr, X_val, y_val, epochs=epochs, batch_size=batch_size)
 
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model.load_state_dict(torch.load(fold_model_dir / "deep_net_best.pth", map_location=device, weights_only=True))
-        model.to(device)
-        model.eval()
-        with torch.no_grad():
-            logits = model(torch.tensor(X_test_fold, dtype=torch.float32).to(device))
-            preds = logits.argmax(dim=1).cpu().numpy()
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            model.load_state_dict(
+                torch.load(fold_model_dir / "deep_net_best.pth", map_location=device, weights_only=True)
+            )
+            model.to(device)
+            model.eval()
+            with torch.no_grad():
+                logits = model(torch.tensor(X_test_fold, dtype=torch.float32).to(device))
+                preds = logits.argmax(dim=1).cpu().numpy()
 
         accs.append(float(accuracy_score(y_test_fold, preds)))
         f1s.append(float(f1_score(y_test_fold, preds, average="macro")))

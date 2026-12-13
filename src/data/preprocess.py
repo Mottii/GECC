@@ -44,7 +44,7 @@ def _read_csv_with_optional_index(path: Path) -> pd.DataFrame:
     return df
 
 
-def load_raw_data(raw_dir: Path = RAW_DIR) -> tuple[pd.DataFrame, pd.Series]:
+def load_raw_data(raw_dir: Path = RAW_DIR, impute: bool = False) -> tuple[pd.DataFrame, pd.Series]:
     data_path, labels_path = resolve_raw_paths(raw_dir)
     X = _read_csv_with_optional_index(data_path)
     labels_df = _read_csv_with_optional_index(labels_path)
@@ -54,7 +54,8 @@ def load_raw_data(raw_dir: Path = RAW_DIR) -> tuple[pd.DataFrame, pd.Series]:
 
     X = X.apply(pd.to_numeric, errors="coerce")
     X = X.dropna(axis=1, how="all")
-    X = X.fillna(X.median(numeric_only=True)).fillna(0.0)
+    if impute:
+        X = X.fillna(X.median(numeric_only=True)).fillna(0.0)
 
     if len(X) != len(y):
         common_index = X.index.intersection(y.index)
@@ -77,7 +78,7 @@ def prepare_full_dataset(
     raw_dir: Path = RAW_DIR,
     top_k_features: int = TOP_K_FEATURES,
 ) -> tuple[np.ndarray, np.ndarray, LabelEncoder, list[str]]:
-    X, y = load_raw_data(raw_dir=raw_dir)
+    X, y = load_raw_data(raw_dir=raw_dir, impute=True)
     selector = VarianceThreshold()
     X_filtered = pd.DataFrame(
         selector.fit_transform(X),
@@ -101,13 +102,13 @@ def preprocess(
     test_size: float = TEST_SIZE,
     random_state: int = RANDOM_STATE,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, StandardScaler | None, LabelEncoder, list[str]]:
-    # Step 1: Load raw expression and labels
-    X, y = load_raw_data(raw_dir=raw_dir)
+    # Step 1: Load raw expression and labels (without pre-split imputation)
+    X, y = load_raw_data(raw_dir=raw_dir, impute=False)
 
     encoder = LabelEncoder()
     y_encoded = encoder.fit_transform(y)
 
-    # Step 2: Split BEFORE feature selection to eliminate data leakage
+    # Step 2: Split BEFORE imputation & feature selection to eliminate data leakage
     X_train_raw, X_test_raw, y_train, y_test = train_test_split(
         X,
         y_encoded,
@@ -115,6 +116,11 @@ def preprocess(
         random_state=random_state,
         stratify=y_encoded,
     )
+
+    # Impute missing values strictly from training split medians
+    train_medians = X_train_raw.median(numeric_only=True)
+    X_train_raw = X_train_raw.fillna(train_medians).fillna(0.0)
+    X_test_raw = X_test_raw.fillna(train_medians).fillna(0.0)
 
     # Step 3: Fit VarianceThreshold strictly on training split
     selector = VarianceThreshold()
@@ -169,3 +175,7 @@ def preprocess(
         print(f"Saved processed data. Train: {X_train.shape}, Test: {X_test.shape}")
 
     return X_train, X_test, y_train, y_test, scaler, encoder, feature_names
+
+
+if __name__ == "__main__":
+    preprocess(save=True)

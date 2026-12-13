@@ -86,3 +86,57 @@ def test_extract_archive_rejects_path_traversal(tmp_path):
 
     with pytest.raises(ValueError):
         extract_archive(sym_archive, output_dir=extract_dir)
+
+
+def test_preprocess_imputes_nans_strictly_from_train_split(tmp_path, monkeypatch):
+    from sklearn.model_selection import train_test_split
+
+    monkeypatch.setattr("src.data.preprocess.NORMALIZE", False)
+
+    raw_dir = tmp_path / "raw"
+    processed_dir = tmp_path / "processed"
+    artifacts_dir = tmp_path / "artifacts"
+    raw_dir.mkdir()
+
+    classes = ["BRCA", "KIRC"]
+    y_labels = [classes[i % 2] for i in range(20)]
+    y_encoded = [0 if c == "BRCA" else 1 for c in y_labels]
+    idx_train, idx_test = train_test_split(
+        list(range(20)), test_size=0.2, random_state=42, stratify=y_encoded
+    )
+
+    gene_a = [0.0] * 20
+    for pos, i in enumerate(idx_train):
+        gene_a[i] = 1.0 if pos < 8 else 2.0  # train-only median == 1.5
+    gene_a[idx_test[0]] = np.nan
+    for i in idx_test[1:]:
+        gene_a[i] = 100.0  # shifts full-dataset median to 2.0
+
+    rows = [
+        {
+            "sample_id": f"S{i:03d}",
+            "gene_a": gene_a[i],
+            "gene_b": float(i * 3),
+            "gene_c": float((i % 2) * 10 + i),
+        }
+        for i in range(20)
+    ]
+    labels = [{"sample_id": f"S{i:03d}", "Class": y_labels[i]} for i in range(20)]
+
+    pd.DataFrame(rows).to_csv(raw_dir / "data.csv", index=False)
+    pd.DataFrame(labels).to_csv(raw_dir / "labels.csv", index=False)
+
+    _, X_test, _, _, _, _, feature_names = preprocess(
+        save=False,
+        raw_dir=raw_dir,
+        processed_dir=processed_dir,
+        artifacts_dir=artifacts_dir,
+        top_k_features=3,
+        test_size=0.2,
+        random_state=42,
+    )
+    col_a = feature_names.index("gene_a")
+    imputed_val = float(X_test[0, col_a])
+    assert imputed_val == pytest.approx(1.5, abs=1e-5), (
+        f"Expected train-only median 1.5, got {imputed_val} (full-dataset median leakage gives 2.0)."
+    )
