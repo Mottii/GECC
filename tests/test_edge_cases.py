@@ -126,7 +126,7 @@ def test_single_sample_batch_dataloader_safety():
 
 
 def test_temperature_scaling_calibrates_borderline_sample(engine):
-    """Edge Case 7: Ambiguous Sample 46 confidence must soften below 0.75."""
+    """Edge Case 7: Ambiguous Sample 46 confidence must soften below 0.75 under genuine calibration."""
     demo_file = ARTIFACTS_DIR / "demo_profiles.json"
     assert demo_file.exists(), "demo_profiles.json must exist."
     with demo_file.open("r", encoding="utf-8") as f:
@@ -134,7 +134,8 @@ def test_temperature_scaling_calibrates_borderline_sample(engine):
 
     sample46 = demos["sample46"]["gene_values"]
 
-    # 1. Prediction with calibrated temperature (engine default: 3.0)
+    # 1. Prediction with genuine validation-fitted temperature (loaded from temperature.json)
+    assert engine.temperature != 1.0
     calibrated_result = engine.predict(sample46)
     assert calibrated_result["confidence"] < CONFIDENCE_THRESHOLD, (
         f"Calibrated confidence {calibrated_result['confidence']} should be < {CONFIDENCE_THRESHOLD}"
@@ -152,7 +153,12 @@ def test_temperature_scaling_calibrates_borderline_sample(engine):
         device=torch.device("cpu"),
     )
     unscaled_result = engine_unscaled.predict(sample46)
-    assert unscaled_result["confidence"] > 0.90, "Unscaled prediction exhibits softmax saturation (> 90%)."
+    assert unscaled_result["confidence"] > CONFIDENCE_THRESHOLD
+    assert calibrated_result["confidence"] < unscaled_result["confidence"]
+
+    # 3. Verify calibration actually improved test NLL in manifest
+    manifest = json.loads((ARTIFACTS_DIR / "training_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["evaluation"]["calibrated_nll"] <= manifest["evaluation"]["uncalibrated_nll"]
 
 
 def test_gradient_attribution_captures_negative_drivers(engine):
@@ -205,15 +211,15 @@ def test_chat_fallback_clinical_richness():
         "warning": "Confidence 0.7100 is below threshold 0.75.",
     }
 
-    # Query about tumor suppressors
+    # Query about opposing / negative attributions
     resp_suppressed = generate_local_fallback_response("What tumor suppressors are downregulated?", mock_prediction)
-    assert "Suppressed Biomarkers" in resp_suppressed
+    assert "Opposing Feature" in resp_suppressed
     assert "gene_8030" in resp_suppressed
 
-    # Query about biomarkers/drivers
+    # Query about supporting / driving features
     resp_drivers = generate_local_fallback_response("Which genes drive this prediction?", mock_prediction)
     assert "gene_11457" in resp_drivers
-    assert "Activating Drivers" in resp_drivers
+    assert "Supporting Features" in resp_drivers
 
     # Query about confidence / margin
     resp_conf = generate_local_fallback_response("How confident is the model?", mock_prediction)
@@ -345,4 +351,27 @@ def test_api_demo_profiles_endpoint():
     assert "brca" in data
     assert "kirc" in data
     assert "sample46" in data
+
+
+def test_training_manifest_and_reports_integrity():
+    """Edge Case 21: Committed manifest, CV/tuning reports, and demo profiles satisfy P1 rigor checks."""
+    from src.utils.config import CV_RESULTS_PATH, MANIFEST_PATH, TUNING_RESULTS_PATH
+
+    manifest_raw = MANIFEST_PATH.read_text(encoding="utf-8")
+    assert "/Users/" not in manifest_raw, "training_manifest.json must not contain local absolute paths."
+    manifest = json.loads(manifest_raw)
+    assert manifest["training"]["epochs_configured"] == 100
+    assert manifest["evaluation"]["calibrated_nll"] <= manifest["evaluation"]["uncalibrated_nll"]
+
+    cv = json.loads(CV_RESULTS_PATH.read_text(encoding="utf-8"))
+    assert cv["folds"] == 5
+
+    tuning = json.loads(TUNING_RESULTS_PATH.read_text(encoding="utf-8"))
+    assert tuning["trials"] == 12
+
+    demos = json.loads((ARTIFACTS_DIR / "demo_profiles.json").read_text(encoding="utf-8"))
+    for key in ("brca", "kirc", "sample46"):
+        assert demos[key].get("split") == "test"
+        assert demos[key].get("sample_id")
+
 

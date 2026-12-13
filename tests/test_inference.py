@@ -2,10 +2,11 @@ import json
 
 import joblib
 import numpy as np
+import pytest
 import torch
 from sklearn.preprocessing import LabelEncoder, StandardScaler
 
-from app.inference import CancerInferenceEngine
+from app.inference import CancerInferenceEngine, InvalidInputError
 from src.models.deep_net import CancerClassifierDNN
 
 
@@ -119,3 +120,62 @@ def test_inference_engine_honors_explicit_temperature_override(tmp_path, monkeyp
     assert engine.model_loaded is True
     assert engine.temperature == 1.0
     assert engine.model.temperature == 1.0
+
+
+def test_dict_input_rejects_zero_matches_and_warns_on_partial(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.inference.HIDDEN_LAYERS", [6])
+    monkeypatch.setattr("app.inference.DROPOUT_RATE", 0.0)
+
+    artifacts = _create_temp_artifacts(tmp_path)
+    engine = CancerInferenceEngine(
+        model_path=artifacts["model_path"],
+        scaler_path=artifacts["scaler_path"],
+        encoder_path=artifacts["encoder_path"],
+        features_path=artifacts["features_path"],
+        manifest_path=tmp_path / "manifest.json",
+        pca_reducer_path=tmp_path / "pca_reducer.pkl",
+        pca_reference_path=tmp_path / "pca_reference.json",
+        autoencoder_path=tmp_path / "autoencoder.pth",
+        temperature_path=tmp_path / "temperature.json",
+        device=torch.device("cpu"),
+    )
+
+    with pytest.raises(InvalidInputError, match="matched"):
+        engine.predict({"BRCA1": 10.0, "TP53": 5.0})
+
+    partial = engine.predict({"gene_a": 1.0})
+    assert partial["warning"] is not None
+    assert "Partial feature dictionary" in partial["warning"]
+
+
+def test_predict_runs_single_model_forward_pass(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.inference.HIDDEN_LAYERS", [6])
+    monkeypatch.setattr("app.inference.DROPOUT_RATE", 0.0)
+
+    artifacts = _create_temp_artifacts(tmp_path)
+    engine = CancerInferenceEngine(
+        model_path=artifacts["model_path"],
+        scaler_path=artifacts["scaler_path"],
+        encoder_path=artifacts["encoder_path"],
+        features_path=artifacts["features_path"],
+        manifest_path=tmp_path / "manifest.json",
+        pca_reducer_path=tmp_path / "pca_reducer.pkl",
+        pca_reference_path=tmp_path / "pca_reference.json",
+        autoencoder_path=tmp_path / "autoencoder.pth",
+        temperature_path=tmp_path / "temperature.json",
+        device=torch.device("cpu"),
+    )
+
+    calls = {"count": 0}
+
+    def _hook(_module, _inp, _out):
+        calls["count"] += 1
+
+    handle = engine.model.network.register_forward_hook(_hook)
+    try:
+        result = engine.predict([0.5, 1.5, 2.5, 3.5])
+    finally:
+        handle.remove()
+
+    assert calls["count"] == 1
+    assert result["predicted_class"] in artifacts["classes"]

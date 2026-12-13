@@ -257,8 +257,8 @@ class ClinicalInterpretationAgent:
                 f"- Calibrated Confidence: {dossier.confidence * 100:.2f}%",
                 f"- Low Confidence Flag: {dossier.low_confidence}",
                 f"- Class Probabilities: {dossier.class_probabilities}",
-                f"- Top Contributing Oncogenes (Drivers): {dossier.top_features}",
-                f"- Suppressed Biomarkers (Tumor Suppressors): {dossier.suppressed_features}",
+                f"- Top Supporting Features (Positive Input x Gradient, pushes toward predicted class): {dossier.top_features}",
+                f"- Top Opposing Features (Negative Input x Gradient, pushes away from predicted class): {dossier.suppressed_features}",
             ])
             if dossier.ood_score is not None:
                 parts.append(
@@ -286,7 +286,9 @@ class ClinicalInterpretationAgent:
         parts.extend([
             "",
             "Respond directly, concisely, and professionally in markdown format. Do not use generic explanations; ",
-            "always link the user's questions back to this patient's specific expression levels, attached files, and cohorts.",
+            "always link the user's questions back to this patient's specific expression levels, attached files, and cohorts. ",
+            "Note that negative Input x Gradient indicates evidence opposing the predicted class (not necessarily down-regulated tumor suppressors), "
+            "and UCI TCGA-PANCAN feature names like gene_XXXX are anonymized indices—do not invent biological gene symbols for them.",
         ])
 
         return "\n".join(parts)

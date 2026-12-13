@@ -8,7 +8,7 @@
 
 ## Week 2: Baseline & EDA
 - [x] Implement EDA (distributions, class balance, PCA visualization)
-- [x] Train baseline models (LR, RF, SVM, XGBoost)
+- [x] Train baseline models (LR, RF, SVM, HistGradientBoosting)
 - [x] Build cross-validation pipeline
 - [x] Document baseline performance
 

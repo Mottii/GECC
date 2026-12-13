@@ -8,10 +8,57 @@ import seaborn as sns
 import torch
 from matplotlib import pyplot as plt
 from sklearn.decomposition import PCA
-from sklearn.metrics import auc, classification_report, confusion_matrix, roc_curve
+from sklearn.metrics import (
+    accuracy_score,
+    auc,
+    classification_report,
+    confusion_matrix,
+    f1_score,
+    log_loss,
+    roc_curve,
+)
 from sklearn.preprocessing import label_binarize
 
 from src.utils.visualization import save_or_show
+
+
+def expected_calibration_error(y_true: np.ndarray, y_proba: np.ndarray, n_bins: int = 10) -> float:
+    """Compute top-label Expected Calibration Error (ECE) across uniform confidence bins."""
+    y_true_arr = np.asarray(y_true)
+    proba_arr = np.asarray(y_proba, dtype=np.float64)
+    confidences = proba_arr.max(axis=1)
+    predictions = proba_arr.argmax(axis=1)
+    accuracies = (predictions == y_true_arr).astype(np.float64)
+
+    bins = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    n_samples = len(y_true_arr)
+    if n_samples == 0:
+        return 0.0
+
+    for idx in range(n_bins):
+        low, high = bins[idx], bins[idx + 1]
+        if idx == 0:
+            mask = (confidences >= low) & (confidences <= high)
+        else:
+            mask = (confidences > low) & (confidences <= high)
+        if mask.any():
+            ece += (mask.sum() / n_samples) * abs(float(accuracies[mask].mean()) - float(confidences[mask].mean()))
+    return float(ece)
+
+
+def compute_calibration_metrics(y_true: np.ndarray, y_proba: np.ndarray) -> dict[str, float]:
+    """Return accuracy, macro-F1, negative log-likelihood (log-loss), and ECE."""
+    y_true_arr = np.asarray(y_true)
+    proba_arr = np.asarray(y_proba, dtype=np.float64)
+    y_pred = proba_arr.argmax(axis=1)
+    labels = list(range(proba_arr.shape[1]))
+    return {
+        "accuracy": float(accuracy_score(y_true_arr, y_pred)),
+        "f1_macro": float(f1_score(y_true_arr, y_pred, average="macro")),
+        "nll": float(log_loss(y_true_arr, proba_arr, labels=labels)),
+        "ece": expected_calibration_error(y_true_arr, proba_arr),
+    }
 
 
 def plot_confusion_matrix(y_true, y_pred, class_names, save_path=None, show: bool = False) -> None:

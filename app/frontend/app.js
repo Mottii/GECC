@@ -467,7 +467,7 @@ function renderResult(result) {
   renderGeneRows(topGenes, result.top_features || []);
   renderGeneRows(suppressedGenes, result.suppressed_features || [], {
     color: "#ef4444",
-    emptyMessage: "No significant suppressors",
+    emptyMessage: "No opposing features",
   });
 
   renderInsights(result);
@@ -504,11 +504,11 @@ function renderInsights(result) {
   const insights = [
     `Class separation: top class ${top1[0]} ${(top1[1] * 100).toFixed(1)}% vs second ${top2[0]} ${(top2[1] * 100).toFixed(1)}% (margin ${(margin * 100).toFixed(1)}%).`,
     statSignals,
-    `Top activating drivers: ${topGeneSignal || "none available"}.`,
+    `Top supporting features (+): ${topGeneSignal || "none available"}.`,
   ];
 
   if (suppressedSignal) {
-    insights.push(`Suppressed biomarkers / tumor suppressors: ${suppressedSignal}.`);
+    insights.push(`Top opposing features (-): ${suppressedSignal}.`);
   }
 
   if (result.warning) {

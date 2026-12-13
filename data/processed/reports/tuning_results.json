@@ -1,6 +1,6 @@
 {
   "seed": 42,
-  "trials": 2,
+  "trials": 12,
   "feature_count": 2000,
   "classes": [
     "BRCA",
@@ -10,21 +10,23 @@
     "PRAD"
   ],
   "best_trial": {
-    "trial": 2,
+    "trial": 1,
     "params": {
-      "weight_decay": 0.001,
-      "learning_rate": 0.0001,
+      "weight_decay": 1e-05,
+      "learning_rate": 0.001,
       "hidden_layers": [
         1024,
         512,
-        256
+        256,
+        128
       ],
-      "dropout_rate": 0.2,
-      "batch_size": 64,
-      "epochs": 3
+      "dropout_rate": 0.3,
+      "batch_size": 32,
+      "epochs": 25
     },
     "val_accuracy": 1.0,
-    "val_f1_macro": 1.0
+    "val_f1_macro": 1.0,
+    "best_epoch": 1
   },
   "test_estimate_from_best_params": {
     "accuracy": 0.9937888198757764,
@@ -35,7 +37,43 @@
       "trial": 1,
       "params": {
         "weight_decay": 1e-05,
-        "learning_rate": 0.0001,
+        "learning_rate": 0.001,
+        "hidden_layers": [
+          1024,
+          512,
+          256,
+          128
+        ],
+        "dropout_rate": 0.3,
+        "batch_size": 32,
+        "epochs": 25
+      },
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 1
+    },
+    {
+      "trial": 2,
+      "params": {
+        "weight_decay": 0.001,
+        "learning_rate": 0.001,
+        "hidden_layers": [
+          512,
+          256
+        ],
+        "dropout_rate": 0.2,
+        "batch_size": 32,
+        "epochs": 25
+      },
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 1
+    },
+    {
+      "trial": 3,
+      "params": {
+        "weight_decay": 1e-05,
+        "learning_rate": 0.001,
         "hidden_layers": [
           512,
           256,
@@ -43,16 +81,109 @@
         ],
         "dropout_rate": 0.2,
         "batch_size": 32,
-        "epochs": 3
+        "epochs": 25
       },
-      "val_accuracy": 0.9765625,
-      "val_f1_macro": 0.9716644132925355
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 1
     },
     {
-      "trial": 2,
+      "trial": 4,
       "params": {
-        "weight_decay": 0.001,
+        "weight_decay": 1e-05,
+        "learning_rate": 0.0003,
+        "hidden_layers": [
+          512,
+          256
+        ],
+        "dropout_rate": 0.4,
+        "batch_size": 32,
+        "epochs": 25
+      },
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 2
+    },
+    {
+      "trial": 5,
+      "params": {
+        "weight_decay": 1e-05,
         "learning_rate": 0.0001,
+        "hidden_layers": [
+          1024,
+          512,
+          256,
+          128
+        ],
+        "dropout_rate": 0.3,
+        "batch_size": 16,
+        "epochs": 25
+      },
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 3
+    },
+    {
+      "trial": 6,
+      "params": {
+        "weight_decay": 0.0001,
+        "learning_rate": 0.003,
+        "hidden_layers": [
+          1024,
+          512,
+          256,
+          128
+        ],
+        "dropout_rate": 0.2,
+        "batch_size": 64,
+        "epochs": 25
+      },
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 1
+    },
+    {
+      "trial": 7,
+      "params": {
+        "weight_decay": 0.0001,
+        "learning_rate": 0.003,
+        "hidden_layers": [
+          1024,
+          512,
+          256,
+          128
+        ],
+        "dropout_rate": 0.4,
+        "batch_size": 32,
+        "epochs": 25
+      },
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 1
+    },
+    {
+      "trial": 8,
+      "params": {
+        "weight_decay": 1e-05,
+        "learning_rate": 0.001,
+        "hidden_layers": [
+          1024,
+          512,
+          256
+        ],
+        "dropout_rate": 0.5,
+        "batch_size": 32,
+        "epochs": 25
+      },
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 1
+    },
+    {
+      "trial": 9,
+      "params": {
+        "weight_decay": 0.0001,
+        "learning_rate": 0.0003,
         "hidden_layers": [
           1024,
           512,
@@ -60,12 +191,65 @@
         ],
         "dropout_rate": 0.2,
         "batch_size": 64,
-        "epochs": 3
+        "epochs": 25
       },
       "val_accuracy": 1.0,
-      "val_f1_macro": 1.0
+      "val_f1_macro": 1.0,
+      "best_epoch": 2
+    },
+    {
+      "trial": 10,
+      "params": {
+        "weight_decay": 1e-05,
+        "learning_rate": 0.0001,
+        "hidden_layers": [
+          512,
+          256
+        ],
+        "dropout_rate": 0.5,
+        "batch_size": 32,
+        "epochs": 25
+      },
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 3
+    },
+    {
+      "trial": 11,
+      "params": {
+        "weight_decay": 0.001,
+        "learning_rate": 0.0001,
+        "hidden_layers": [
+          512,
+          256,
+          128
+        ],
+        "dropout_rate": 0.2,
+        "batch_size": 64,
+        "epochs": 25
+      },
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 5
+    },
+    {
+      "trial": 12,
+      "params": {
+        "weight_decay": 0.001,
+        "learning_rate": 0.0003,
+        "hidden_layers": [
+          512,
+          256
+        ],
+        "dropout_rate": 0.5,
+        "batch_size": 32,
+        "epochs": 25
+      },
+      "val_accuracy": 1.0,
+      "val_f1_macro": 1.0,
+      "best_epoch": 1
     }
   ],
-  "created_at_utc": "2026-09-25T11:50:04.026645+00:00",
-  "run_id": "20260925T115004Z"
+  "created_at_utc": "2026-12-13T18:42:26.142416+00:00",
+  "run_id": "20261213T184226Z"
 }

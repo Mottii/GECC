@@ -307,11 +307,11 @@ model_cells = [
 ### Comparative Benchmarking, Softmax Calibration & Input x Gradient Attributions
 
 In this notebook, we systematically evaluate:
-1. **The Occam's Razor Benchmark:** Standardized 5-fold cross-validation of Linear Models (Logistic Regression, Linear/RBF SVM), Ensembles (Random Forest, HistGradientBoosting), and PyTorch DNN.
-2. **Softmax Saturation on Borderline Cases:** Investigating Sample 46 (LUAD vs BRCA).
-3. **Temperature Scaling Calibration:** Softening uncalibrated logits into true diagnostic uncertainty.
-4. **Input x Gradient Attribution:** Identifying oncogenic drivers and suppressed tumor suppressors.
-5. **Autoencoder OOD Gating:** Detecting non-biological and synthetic noise samples."""
+1. **The Occam's Razor Benchmark:** Standardized comparison of Linear Models (Logistic Regression, RBF SVM), Ensembles (Random Forest, HistGradientBoosting), and PyTorch DNN.
+2. **Post-Hoc Temperature Scaling Calibration:** Optimizing validation NLL via unconstrained $\\log(T)$ LBFGS (Guo et al., 2017) and measuring test NLL and Expected Calibration Error (ECE).
+3. **Borderline Sample Inspection:** Examining held-out ambiguous Sample 46 (`sample_129`, LUAD vs BRCA) before and after temperature calibration.
+4. **Input x Gradient Attribution:** Inspecting supporting (+) and opposing (-) feature attributions (noting anonymized UCI `gene_XXXX` identifiers).
+5. **Autoencoder OOD Gating:** Detecting non-biological zero vectors and synthetic uniform noise without flagging held-out biological cohorts."""
     ),
     code_cell(
         """import sys
@@ -331,6 +331,7 @@ if str(ROOT) not in sys.path:
 from src.models.baseline import make_baselines
 from src.models.deep_net import CancerClassifierDNN
 from src.models.autoencoder import GeneExpressionAutoencoder
+from src.training.evaluate import compute_calibration_metrics
 from app.inference import CancerInferenceEngine
 
 sns.set_theme(style="whitegrid", palette="muted")"""
@@ -391,40 +392,48 @@ plt.tight_layout()
 plt.show()"""
     ),
     md_cell(
-        """## 3. Softmax Saturation & Borderline Sample 46
-Inspect Sample 46 (True label: LUAD), which raw uncalibrated DNN misclassifies as BRCA with over 90% artificial confidence."""
+        """## 3. Post-Hoc Temperature Scaling & Borderline Sample 46
+Load the validation-fitted temperature from `models/artifacts/temperature.json`, compare uncalibrated ($T=1.0$) vs calibrated test NLL and ECE, and inspect held-out Sample 46 (`sample_129`)."""
     ),
     code_cell(
-        """x_46 = torch.tensor(X_test[46:47], dtype=torch.float32).to(device)
-with torch.no_grad():
-    raw_logits = dnn(x_46).cpu().numpy()[0]
-    uncalibrated_probs = torch.softmax(torch.tensor(raw_logits), dim=-1).numpy()
-    calibrated_probs = torch.softmax(torch.tensor(raw_logits) / 3.0, dim=-1).numpy()
+        """cal_temp = json.load(open(ROOT / "models" / "artifacts" / "temperature.json"))["temperature"]
 
-print(f"Sample 46 True Cohort: {classes[y_test[46]]}")
-print(f"Raw Logits: {raw_logits}")
-print(f"Uncalibrated Softmax (T=1.0): Max prob = {uncalibrated_probs.max()*100:.2f}% (Pred: {classes[uncalibrated_probs.argmax()]})")
-print(f"Calibrated Softmax   (T=3.0): Max prob = {calibrated_probs.max()*100:.2f}% (Pred: {classes[calibrated_probs.argmax()]})")
+with torch.no_grad():
+    all_logits = dnn(torch.tensor(X_test, dtype=torch.float32).to(device))
+    uncal_all = torch.softmax(all_logits, dim=-1).cpu().numpy()
+    cal_all = torch.softmax(all_logits / cal_temp, dim=-1).cpu().numpy()
+
+print("Uncalibrated (T=1.0):       ", compute_calibration_metrics(y_test, uncal_all))
+print(f"Calibrated   (T={cal_temp}): ", compute_calibration_metrics(y_test, cal_all))
+
+raw_logits = all_logits[46].cpu().numpy()
+uncalibrated_probs = uncal_all[46]
+calibrated_probs = cal_all[46]
+
+print(f"\\nSample 46 True Cohort: {classes[y_test[46]]}")
+print(f"Uncalibrated Softmax (T=1.0):     Max prob = {uncalibrated_probs.max()*100:.2f}% (Pred: {classes[uncalibrated_probs.argmax()]})")
+print(f"Calibrated Softmax   (T={cal_temp}): Max prob = {calibrated_probs.max()*100:.2f}% (Pred: {classes[calibrated_probs.argmax()]})")
 
 # Visual comparison
 fig, ax = plt.subplots(figsize=(8, 4))
 x_axis = np.arange(len(classes))
 width = 0.35
 ax.bar(x_axis - width/2, uncalibrated_probs, width, label='Uncalibrated (T=1.0)', color='#ef4444')
-ax.bar(x_axis + width/2, calibrated_probs, width, label='Calibrated (T=3.0)', color='#3b82f6')
+ax.bar(x_axis + width/2, calibrated_probs, width, label=f'Calibrated (T={cal_temp})', color='#3b82f6')
 ax.axhline(0.75, color='orange', linestyle='--', label='Clinical Confidence Threshold (0.75)')
 ax.set_xticks(x_axis)
 ax.set_xticklabels(classes)
 ax.set_ylabel("Probability")
-ax.set_title("Softmax Saturation vs Calibrated Probability on Ambiguous Sample 46", weight="bold")
+ax.set_title("Uncalibrated vs Temperature-Calibrated Probabilities on Ambiguous Sample 46", weight="bold")
 ax.legend()
 plt.tight_layout()
 plt.show()"""
     ),
     md_cell(
-        """## 4. Input x Gradient Explainability: Oncogenes & Tumor Suppressors
+        """## 4. Input x Gradient Explainability: Supporting & Opposing Features
 Compute exact gradient attributions:
-$$\\text{Attribution}_i = x_i \\cdot \\frac{\\partial z_{\\text{pred}}}{\\partial x_i}$$"""
+$$\\text{Attribution}_i = x_i \\cdot \\frac{\\partial z_{\\text{pred}}}{\\partial x_i}$$
+Positive values indicate features pushing the model logit *toward* the predicted class (supporting features), while negative values indicate features pushing *away from* the predicted class (opposing features; negative attribution does not imply down-regulated tumor suppressor expression, and UCI `gene_XXXX` IDs are anonymized)."""
     ),
     code_cell(
         """with open(ROOT / "models" / "artifacts" / "feature_names.json") as f:
@@ -436,13 +445,13 @@ demo_profiles = json.load(open(ROOT / "models" / "artifacts" / "demo_profiles.js
 brca_result = engine.predict(demo_profiles["brca"]["gene_values"])
 
 print(f"Predicted Class: {brca_result['predicted_class']} (Confidence: {brca_result['confidence']*100:.1f}%)")
-print("\\nTop Activating Biomarkers (Positive Attribution):")
+print("\\nTop Supporting Features (+ Attribution):")
 for f in brca_result["top_features"]:
-    print(f"  {f['gene']}: expression = {f['expression']:.3f}, attribution = +{f['attribution']:.4f}")
+    print(f"  {f['gene']}: z-expression = {f['expression']:.3f}, attribution = +{f['attribution']:.4f}")
 
-print("\\nTop Suppressed Biomarkers (Negative Attribution / Tumor Suppressors):")
+print("\\nTop Opposing Features (- Attribution):")
 for f in brca_result["suppressed_features"]:
-    print(f"  {f['gene']}: expression = {f['expression']:.3f}, attribution = {f['attribution']:.4f}")"""
+    print(f"  {f['gene']}: z-expression = {f['expression']:.3f}, attribution = {f['attribution']:.4f}")"""
     ),
     md_cell(
         """## 5. Autoencoder Reconstruction Error & OOD Gating
@@ -486,10 +495,10 @@ plt.show()"""
     ),
     md_cell(
         """## Summary & Production Architecture:
-1. **Occam's Razor:** Linear models achieve 99.88% accuracy in $p > n$ space, while the DNN provides flexible latent representations and differentiable feature attributions.
-2. **Temperature Scaling ($T=3.0$):** Softens overconfident predictions on ambiguous samples (Sample 46 drops from 91.5% to 64.0%), properly triggering clinician review.
-3. **True Explainability:** Input $\times$ Gradient attribution accurately surfaces down-regulated tumor suppressors with negative values and oncogenes with positive values.
-4. **Autoencoder OOD Gating:** Calibrated reconstruction error threshold cleanly distinguishes real cancer profiles from synthetic noise and blank inputs."""
+1. **Occam's Razor:** In linearly separable $p \\gg n$ RNA-Seq space (2,000 genes, 801 samples), Logistic Regression matches or slightly edges out the 2.74M-parameter DNN, while the DNN provides differentiable feature attributions and learned latent representations.
+2. **Post-Hoc Temperature Scaling:** Optimizing validation NLL via $\\log(T)$ LBFGS reduces test NLL and ECE without artificial temperature floors, naturally softening borderline Sample 46 below the 0.75 uncertainty threshold.
+3. **Accurate Feature Attribution:** Single-pass Input $\\times$ Gradient distinguishes supporting (+) from opposing (-) feature contributions without conflating negative attribution with tumor-suppressor biology.
+4. **Autoencoder OOD Gating:** Reconstruction MSE thresholding flags synthetic uniform noise and blank zero vectors while maintaining zero false positives across all 161 held-out TCGA test profiles."""
     ),
 ]
 

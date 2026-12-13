@@ -254,26 +254,37 @@ class CancerInferenceEngine:
         if not self.model_loaded or self.model is None or self.scaler is None:
             raise ArtifactNotReadyError(self.readiness_message())
 
-        if isinstance(gene_values, dict) or (isinstance(gene_values, (list, np.ndarray)) and len(gene_values) == 20531):
+        partial_dict_warning: str | None = None
+        if isinstance(gene_values, dict):
+            matched_count = sum(1 for g in self.feature_names if g in gene_values)
+            if len(self.feature_names) > 0 and matched_count == 0:
+                raise InvalidInputError(
+                    "No input keys matched the model's expected feature names (e.g., gene_9176)."
+                )
+            if 0 < matched_count < len(self.feature_names):
+                partial_dict_warning = (
+                    f"Partial feature dictionary provided ({matched_count}/{len(self.feature_names)} matched); "
+                    "missing features defaulted to 0.0."
+                )
+            gene_values = self.map_raw_features(gene_values)
+        elif isinstance(gene_values, (list, np.ndarray)) and len(gene_values) == 20531:
             gene_values = self.map_raw_features(gene_values)
 
         x = self._validate_input_values(gene_values).reshape(1, -1)
         x_scaled = self.scaler.transform(x)
-        x_tensor = torch.tensor(x_scaled, dtype=torch.float32).to(self.device)
 
-        # Calibrated Softmax Prediction using Temperature Scaling
-        with torch.no_grad():
-            proba = self.model.predict_proba(x_tensor, temperature=self.temperature).cpu().numpy()[0]
+        # Single forward pass for calibrated softmax probabilities + Input x Gradient attributions
+        self.model.eval()
+        x_t_grad = torch.tensor(x_scaled, dtype=torch.float32, requires_grad=True, device=self.device)
+        logits = self.model(x_t_grad)
+        temp = max(float(self.temperature), 0.01)
+        proba = torch.softmax(logits.detach() / temp, dim=-1).cpu().numpy()[0]
 
         pred_idx = int(np.argmax(proba))
         pred_class = self.class_names[pred_idx]
         confidence = float(proba[pred_idx])
         low_confidence = confidence < CONFIDENCE_THRESHOLD
 
-        # Input x Gradient Feature Attribution (Positive Drivers and Negative Tumor Suppressors)
-        self.model.eval()
-        x_t_grad = torch.tensor(x_scaled, dtype=torch.float32, requires_grad=True, device=self.device)
-        logits = self.model(x_t_grad)
         grad_tensor = torch.autograd.grad(
             outputs=logits[0, pred_idx],
             inputs=x_t_grad,
@@ -311,7 +322,7 @@ class CancerInferenceEngine:
 
         if self.autoencoder is not None:
             with torch.no_grad():
-                rec_err = self.autoencoder.reconstruction_error(x_tensor).cpu().item()
+                rec_err = self.autoencoder.reconstruction_error(x_t_grad.detach()).cpu().item()
                 ood_score = round(float(rec_err), 4)
                 if ood_score > self.ood_threshold:
                     is_ood = True
@@ -321,6 +332,8 @@ class CancerInferenceEngine:
 
         # Build clinical warnings
         warnings = []
+        if partial_dict_warning:
+            warnings.append(partial_dict_warning)
         if low_confidence:
             warnings.append(
                 f"Confidence {confidence:.4f} is below threshold {CONFIDENCE_THRESHOLD:.2f}. "
