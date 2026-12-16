@@ -12,3 +12,5 @@ __pycache__/
 data/raw/
 data/processed/*.npy
 *.zip
+data/spike/
+.venv-spike/
