@@ -61,7 +61,7 @@ Across `161` held-out test samples, the default-config DNN makes **2 misclassifi
 ## 7. Reproducibility & Security
 - Global seeding (`seed=42`) across Python, NumPy, and PyTorch, with leak-free preprocessing inside splits/folds.
 - Repo-relative `models/artifacts/training_manifest.json` recording run ID, SHA-256 feature hash, calibration metrics, and environment snapshot.
-- Security-hardened FastAPI service (`weights_only=True` checkpoint loading, Tar Slip archive validation, SSRF & credential-isolation guards on external AI providers, DOM XSS-safe frontend with `sessionStorage` key scoping, and 87 passing `pytest` tests).
+- Security-hardened FastAPI service (`weights_only=True` checkpoint loading, Tar Slip archive validation, SSRF & credential-isolation guards on external AI providers, DOM XSS-safe frontend with `sessionStorage` key scoping, and 92 passing `pytest` tests).
 
 ## 8. Conclusion
 DetectAI delivers a rigorous, leak-free, calibrated, and honestly evaluated cancer-classification prototype. While Logistic Regression and the tuned DNN both achieve ~99.4%–99.9% accuracy on TCGA-PANCAN, combining calibrated probabilities, autoencoder OOD detection, transparent Input × Gradient attributions, and an offline-capable clinical assistant turns a high-accuracy benchmark into an auditable decision-support prototype. Future work should prioritize external multi-cohort validation, HGNC gene-symbol annotation, and biologically informed feature selection.

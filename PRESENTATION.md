@@ -43,7 +43,7 @@
 - Replaced naive uncalibrated softmax with validation-fitted $\log(T)$ temperature scaling (verified NLL/ECE gains)
 - Added autoencoder OOD gating to catch blank/synthetic inputs
 - Single-pass Input × Gradient attributions (supporting vs opposing features) + 2D PCA cohort map
-- Hardened FastAPI + offline-capable pluggable AI assistant + 87 automated tests
+- Hardened FastAPI + offline-capable pluggable AI assistant + 92 automated tests
 
 ## Slide 9: Conclusion & Future Work
 - Honest, reproducible benchmark: Logistic Regression and DNN both reach 99.88% in 5-fold CV, while calibration + OOD + explainability make the prototype trustworthy
