@@ -1,0 +1,19 @@
+{
+  "id": "__KAGGLE_USERNAME__/detectai-stage2-03-gpu-bulkrnabert",
+  "title": "DetectAI Stage2 03 GPU BulkRNABert (T4 x2)",
+  "code_file": "03_gpu_bulkrnabert.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [
+    "__KAGGLE_USERNAME__/detectai-stage2-01-prepare-data",
+    "__KAGGLE_USERNAME__/detectai-stage2-02-cpu-benchmark"
+  ],
+  "model_sources": []
+}
