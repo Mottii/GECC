@@ -1,0 +1,17 @@
+{
+  "id": "__KAGGLE_USERNAME__/detectai-stage2-02-cpu-benchmark",
+  "title": "DetectAI Stage2 02 CPU Benchmark (0 GPU Hrs)",
+  "code_file": "02_cpu_benchmark.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [
+    "__KAGGLE_USERNAME__/detectai-stage2-01-prepare-data"
+  ],
+  "model_sources": []
+}
