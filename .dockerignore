@@ -2,6 +2,7 @@
 .gitignore
 .github
 .venv
+.venv-spike
 venv
 env
 .env
@@ -15,8 +16,10 @@ __pycache__
 *.zip
 data/raw
 data/processed/*.npy
+data/spike
 notebooks
 deliverables
+spike
 *.pdf
 *.docx
 *.xlsx
